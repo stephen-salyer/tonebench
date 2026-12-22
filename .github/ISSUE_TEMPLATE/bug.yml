@@ -1,0 +1,22 @@
+name: Something isn't working
+description: No sound, wrong sound, setup problems or anything else
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Tonebench version, description: Bottom right of the window }
+    validations: { required: true }
+  - type: dropdown
+    id: windows
+    attributes: { label: Windows, options: [Windows 11, Windows 10] }
+    validations: { required: true }
+  - type: dropdown
+    id: connection
+    attributes: { label: "How are your headphones or speakers connected?", options: [Bluetooth, USB, 3.5 mm jack, HDMI or DisplayPort, Other] }
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes: { label: Log, description: "Paste the contents of %APPDATA%\\Tonebench\\tonebench.log. It can include names of programs you used.", render: text }

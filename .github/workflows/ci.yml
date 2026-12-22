@@ -1,0 +1,49 @@
+name: Test
+on:
+  push: { branches: [main] }
+  pull_request:
+  schedule: [{ cron: "17 6 * * 1" }] # weekly, to catch security problems in Go itself
+permissions: { contents: read }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, check-latest: true, cache: false }
+      - name: Plugin, with memory checks
+        run: |
+          gcc -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all -o /tmp/plugin-test plugin/test.c -lm
+          /tmp/plugin-test
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - run: ./build.sh plugin
+      - name: App
+        working-directory: app
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
+          go test -race .
+          go run golang.org/x/vuln/cmd/govulncheck@latest .
+  windows:
+    strategy:
+      matrix: { os: [windows-latest, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, check-latest: true, cache: false }
+      - run: ./build.sh
+      - name: Plugin, loaded the way Equalizer APO does
+        run: |
+          gcc -O2 -Wno-unused-function -o plugin-test.exe plugin/test.c
+          ./plugin-test.exe app/assets/TonebenchDynamics.dll
+      - name: App
+        working-directory: app
+        run: go vet . && go test -v .
+      - name: Install, update, uninstall
+        shell: pwsh
+        run: ./.github/install-test.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.os == 'windows-latest'
+        with: { name: Tonebench-test-build, path: dist/Tonebench.exe, retention-days: 14 }

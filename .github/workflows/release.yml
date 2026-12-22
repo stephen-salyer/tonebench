@@ -1,0 +1,50 @@
+name: Release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    permissions: { contents: write, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, check-latest: true, cache: false }
+      - name: Tag must match app/VERSION
+        run: test "$GITHUB_REF_NAME" = "v$(tr -d ' \r\n' < app/VERSION)"
+      - run: ./build.sh
+      - run: gcc -O2 -Wno-unused-function -o plugin-test.exe plugin/test.c && ./plugin-test.exe app/assets/TonebenchDynamics.dll
+      - run: go vet . && go test .
+        working-directory: app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: unsigned
+        with: { name: unsigned, path: dist/Tonebench.exe }
+
+      # Turns on once SignPath accepts the project and these are set in the repo's
+      # settings: variable SIGNPATH_ORGANIZATION_ID, secret SIGNPATH_API_TOKEN.
+      - name: Sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: tonebench
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist
+
+      - name: Draft release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          cp LICENSE THIRD_PARTY.md dist/
+          cd dist
+          7z a -bso0 "Tonebench-$V.zip" Tonebench.exe LICENSE THIRD_PARTY.md
+          sha256sum "Tonebench-$V.zip" Tonebench.exe | tr -d '*' > SHA256SUMS.txt
+          awk -v v="## $V" '$0==v{p=1;next} /^## /{p=0} p' ../CHANGELOG.md > notes.md
+          { echo; echo '```'; cat SHA256SUMS.txt; echo '```'; } >> notes.md
+          PRE=""; case "$V" in *-*) PRE=--prerelease;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $PRE --title "Tonebench $V" --notes-file notes.md "Tonebench-$V.zip" SHA256SUMS.txt

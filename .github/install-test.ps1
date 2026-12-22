@@ -1,0 +1,47 @@
+# Installs, updates and uninstalls the real exe next to a pretend Equalizer APO.
+$ErrorActionPreference = 'Stop'
+$apo = "$env:ProgramFiles\EqualizerAPO"
+$app = "$env:LOCALAPPDATA\Programs\Tonebench"
+$data = "$env:APPDATA\Tonebench"
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tonebench'
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$theirs = 'Preamp: -2 dB'
+
+function Check($ok, $what) { if ($ok) { "ok: $what" } else { Get-Content "$data\tonebench.log" -ErrorAction Ignore; throw "FAILED: $what" } }
+function Run($exe, $list) { Start-Process $exe -ArgumentList $list -Wait:$false; Start-Sleep 8 }
+function Ask($path, $body) {
+  $s = (Get-Content "$data\session") -split ' '
+  Invoke-RestMethod "http://$($s[1])$path" -Method Post -Headers @{ 'X-Token' = $s[0] } -Body $body
+}
+
+New-Item "$apo\config" -ItemType Directory -Force | Out-Null
+Set-Content "$apo\config\config.txt" $theirs
+New-Item 'HKLM:\SOFTWARE\EqualizerAPO' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO' InstallPath $apo
+
+Run "$PWD\dist\Tonebench.exe" '--background', '--yes'
+Check (Test-Path "$app\Tonebench.exe") 'installed'
+Check (Test-Path $key) 'listed in Windows Settings'
+Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tonebench.lnk") 'Start menu entry'
+Check (-not (Ask '/api/state').autostart) 'does not start with Windows by itself'
+Check ((Get-Content "$apo\config\config.txt" -Raw).Trim() -eq $theirs) 'existing Equalizer APO settings untouched'
+
+$p = Start-Process "$app\Tonebench.exe" -ArgumentList '--setup', $sid -Wait -PassThru
+Check ($p.ExitCode -eq 0 -and (Test-Path "$apo\VSTPlugins\Tonebench\*.dll")) 'setup'
+Ask '/api/link' '{"keep":true}' | Out-Null
+$c = Get-Content "$apo\config\config.txt" -Raw
+Check ($c.Contains($theirs) -and $c.Contains('Include: Tonebench.txt')) 'runs after the existing settings'
+
+Run "$app\Tonebench.exe" '--background'
+Check (@(Get-Process Tonebench).Count -eq 1) 'only one at a time'
+Run "$PWD\dist\Tonebench.exe" '--background', '--yes'
+Check (@(Get-Process Tonebench).Count -eq 1 -and (Ask '/api/state').apo.link -eq 'ok') 'updates a running copy'
+
+Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes' -Wait
+Start-Sleep 8
+Check (-not (Test-Path $app)) 'app removed'
+Check (-not (Test-Path $key)) 'no longer listed'
+Check (-not (Get-Process Tonebench -ErrorAction Ignore)) 'not running'
+Check ((Get-Content "$apo\config\config.txt" -Raw).Trim() -eq $theirs) 'Equalizer APO settings restored'
+Check (-not (Test-Path "$apo\VSTPlugins\Tonebench")) 'compressor removed'
+Check (-not ((icacls "$apo\config") -match [regex]::Escape("$env:USERNAME") -match '\(M\)')) 'write access removed'

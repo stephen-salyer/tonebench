@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#052413">
+<title>Tonebench</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23052413'/%3E%3Cpath d='M4 20 C10 20 10 9 16 9 S22 23 28 15' stroke='%231ED760' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:"Space Grotesk";src:url(fonts/space-grotesk-latin-ext-wght-normal.woff2) format("woff2");font-weight:300 700;unicode-range:U+0100-02BA,U+1E00-1E9F,U+1EF2-1EFF}
+@font-face{font-family:"Space Grotesk";src:url(fonts/space-grotesk-latin-wght-normal.woff2) format("woff2");font-weight:300 700;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+2000-206F,U+20AC,U+2122,U+2212}
+:root{color-scheme:dark;
+  --warn:#ffb4a2;--font:"Space Grotesk","Segoe UI",system-ui,sans-serif}
+.t-forest{--body:#052413;--deep:#031a0d;--raised:#0a311c;--ink:#dcffe8;--muted:#8fc7a4;--line:#1b5233;--edge:#2f7a4d;--accent:#1ed760;
+  --t4:#8dffb2;--t3:#1ed760;--t2:#18994a;--t1:#126b36;--t0:#2f5a40}
+.t-midnight{--body:#040605;--deep:#0c120e;--raised:#141c17;--ink:#eef5f0;--muted:#a5b3aa;--line:#222d26;--edge:#46574c;--accent:#1ed760;
+  --t4:#a6ffc3;--t3:#1ed760;--t2:#178a43;--t1:#0f5a2e;--t0:#39433d}
+.t-ember{--body:#0e0705;--deep:#1a0e09;--raised:#26150d;--ink:#ffeadd;--muted:#c9a08a;--line:#3d241a;--edge:#7a4a33;--accent:#ff8a3d;
+  --t4:#ffd3a6;--t3:#ff8a3d;--t2:#b8531c;--t1:#74350f;--t0:#4d352a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--body)}
+body{background:var(--body);color:var(--ink);font:15px/1.4 var(--font);font-variant-numeric:tabular-nums;display:flex;flex-direction:column;user-select:none;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[hidden]{display:none!important}
+*{scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+
+header{display:flex;align-items:center;gap:10px;padding:26px 40px 10px;font-size:18px;font-weight:700}
+header svg{width:26px;height:26px}
+.banner{margin:4px 40px;padding:12px 12px 12px 20px;border-radius:16px;background:var(--ink);color:var(--deep);display:flex;gap:16px;align-items:center}
+.banner p{margin:0;flex:1}
+.banner .alt{background:none;color:var(--deep);border:1px solid var(--deep)}
+.banner.err{background:#5b1f14;color:#ffe3dc;padding:14px 20px}
+.banner button{background:var(--deep);color:var(--ink);border:0;border-radius:22px;height:44px;padding:0 22px;font-weight:700;white-space:nowrap}
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:262px minmax(0,1fr) 262px;gap:12px;padding:0 40px 0 28px}
+#presets{align-self:center;max-height:100%;overflow-y:auto;display:flex;flex-direction:column}
+.pr{display:flex;align-items:center;flex:0 0 auto}
+.pr>button:first-child{flex:0 1 auto;min-width:0;height:clamp(40px,6.2vh,54px);padding:0 12px;border:0;background:none;text-align:left;font-size:clamp(20px,3.1vh,27px);letter-spacing:-.03em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:10px}
+.pr>button:first-child:hover{color:var(--ink)}
+.pr>button[aria-pressed=true]{color:var(--accent);font-weight:700}
+.pr>button:first-child:focus-visible{outline-offset:-3px}
+.pr .x{border:0;background:none;color:var(--muted);width:36px;height:36px;border-radius:50%;opacity:0;flex:0 0 auto;display:grid;place-items:center}
+.pr:hover .x,.pr .x:focus-visible{opacity:1}
+.pr .x:hover{color:var(--ink);background:var(--raised)}
+.pr.first{margin-top:14px}
+
+#stage{position:relative;min-width:0;min-height:0;overflow:hidden}
+#dial{position:absolute;left:50%;top:50%;width:760px;height:642px;margin:-321px 0 0 -380px}
+#dial svg.ring{position:absolute;inset:0;width:760px;height:642px;overflow:visible;touch-action:none}
+.node{cursor:grab;outline:none}
+.node:focus-visible .halo{stroke:var(--ink);stroke-width:2}
+.dragging,.dragging .node{cursor:grabbing}
+.mid{position:absolute;left:230px;top:248px;width:300px;text-align:center;pointer-events:none}
+.mid button{pointer-events:auto}
+#midF{font-size:17px;color:var(--muted)}
+#midG{font-size:58px;line-height:1.15;font-weight:500;letter-spacing:-.05em;margin-top:4px;white-space:nowrap}
+.steps{display:flex;justify-content:center;gap:12px;margin-top:18px}
+.steps button{width:52px;height:52px;border-radius:50%;border:1px solid var(--edge);background:none;display:grid;place-items:center}
+.steps button:hover{background:var(--raised)}
+.steps button:disabled{opacity:.35;cursor:default}
+#power{position:absolute;left:320px;top:576px;width:120px;height:52px;border-radius:26px;border:0;background:var(--accent);color:var(--deep);font-size:17px;font-weight:700}
+#power[aria-pressed=false]{background:var(--muted)}
+
+.side{align-self:center;max-height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:20px;padding:4px}
+#why{color:var(--muted)}
+#desc{margin:4px 0 0;font-size:18px;line-height:1.35}
+.kv{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
+.kv>span:nth-child(odd){color:var(--muted)}
+.kv>span:nth-child(even){text-align:right}
+.side>*{flex:0 0 auto}
+.point{display:grid;grid-template-columns:1fr 116px;gap:7px;align-items:center}
+.point label{color:var(--muted)}
+input[type=number],input[type=text],select{height:34px;border:1px solid var(--line);background:var(--deep);border-radius:10px;padding:0 10px;user-select:text;width:100%}
+select{appearance:none;padding-right:34px;text-overflow:ellipsis;cursor:pointer;background-repeat:no-repeat;background-size:5px 6px;
+  background-image:linear-gradient(to top right,transparent 50%,var(--muted) 51%),linear-gradient(to top left,transparent 50%,var(--muted) 51%);
+  background-position:right 19px center,right 14px center}
+select option{background:var(--deep);color:var(--ink)}
+input[type=number]:hover,select:hover{border-color:var(--edge)}
+input:disabled{opacity:.4}
+.pair{display:flex;gap:8px}
+.pair button{flex:1}
+.btn{height:44px;border-radius:22px;border:1px solid var(--edge);background:none;padding:0 18px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--raised)}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.small{height:36px;padding:0 10px;font-size:14px}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--deep);font-weight:700}
+
+footer{display:flex;align-items:center;gap:4px 22px;padding:8px 40px 18px;color:var(--muted);font-size:14px;flex-wrap:wrap}
+footer .sp{flex:1}
+footer #stText.bad{color:var(--warn)}
+.link{border:0;background:none;color:var(--muted);padding:6px 0}
+.link:hover{color:var(--ink)}
+
+.tog{appearance:none;width:42px;height:24px;border-radius:12px;background:var(--line);position:relative;cursor:pointer;flex:0 0 auto;margin:0;justify-self:end}
+.tog::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--ink);transition:left .12s}
+.tog:checked{background:var(--accent)}
+.tog:checked::after{left:21px;background:var(--deep)}
+.ctl{display:grid;grid-template-columns:86px 1fr 70px;align-items:center;gap:14px;min-height:32px}
+.ctl>span{color:var(--muted)}
+.ctl output{text-align:right;white-space:nowrap}
+input[type=range]{appearance:none;width:100%;background:none;height:24px;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;background:var(--accent);margin-top:-7px;border:4px solid var(--body)}
+input[type=range]:disabled{opacity:.4}
+.dim{opacity:.45}
+#xfer{display:block;width:100%;height:110px;background:var(--deep);border-radius:14px;margin:4px 0 10px}
+
+dialog{border:1px solid var(--edge);border-radius:26px;padding:0;background:var(--body);color:var(--ink);width:min(580px,92vw);max-height:92vh;box-shadow:0 30px 90px rgba(0,0,0,.55)}
+dialog::backdrop{background:rgba(0,0,0,.66)}
+.dlg{padding:26px 28px}
+.dlg h3{margin:0 0 6px;font-size:27px;font-weight:700;letter-spacing:-.03em}
+.dlg h4{margin:0;font-size:18px;font-weight:700}
+.dlg p{margin:0 0 12px;color:var(--muted)}
+.dlg pre{background:var(--deep);border-radius:14px;padding:14px;font:12px/1.5 Consolas,monospace;overflow:auto;max-height:320px;user-select:text;white-space:pre-wrap;word-break:break-all}
+.dlg .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.dlg section{border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
+.hk{display:grid;grid-template-columns:110px 1fr;gap:8px 12px;align-items:center}
+.rules{display:flex;flex-direction:column;margin:4px 0 12px}
+.rule{display:grid;grid-template-columns:1fr 190px auto;gap:12px;align-items:center;border-top:1px solid var(--line);padding:9px 0}
+.rule b,.switchrow b{font-weight:500}
+.rule small,.switchrow small,.share-opt small{display:block;color:var(--muted);font-size:13px}
+.icon-btn{border:0;background:none;color:var(--muted);padding:6px}
+.icon-btn:hover{color:var(--ink)}
+.switchrow{display:flex;align-items:center;gap:16px;padding:10px 0}
+.switchrow div{flex:1}
+.switchrow select{width:236px}
+.pick{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;align-items:center}
+.pick button{border:1px solid var(--edge);background:none;border-radius:17px;height:34px;padding:0 14px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick button:hover{background:var(--raised)}
+.addrow{display:flex;gap:8px;align-items:center}
+.addrow input{height:44px;border-radius:14px}
+.note{font-size:13.5px;margin:8px 0 0}
+.share-opts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.share-opt{text-align:left;border:1px solid var(--edge);background:none;border-radius:18px;padding:14px 16px}
+.share-opt:hover{background:var(--raised)}
+.drop,.gone{position:fixed;inset:0;background:var(--deep);display:grid;place-items:center;place-content:center;gap:18px;font-size:27px;z-index:10;text-align:center}
+.toast{position:fixed;left:50%;bottom:64px;transform:translate(-50%,16px);background:var(--ink);color:var(--deep);font-weight:500;padding:10px 20px;border-radius:22px;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%)}
+
+@media (max-width:1060px){main{grid-template-columns:200px minmax(0,1fr) 226px;padding:0 20px 0 10px}header,footer{padding-left:22px;padding-right:22px}}
+@media (max-width:760px){body{overflow:auto}main{display:block;flex:none}#presets{flex-direction:row;overflow-x:auto}.pr.first{margin:0}#stage{height:88vw;max-height:642px}.side{max-height:none;margin-top:20px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.colors{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border:0;margin:10px 0 14px;padding:0}
+.colors legend{font-weight:500;padding:0;margin-bottom:10px}
+.colors label{background:var(--body);color:var(--ink);border:1px solid var(--edge);border-radius:18px;padding:14px 10px 12px;text-align:center;cursor:pointer;font-weight:500}
+.colors label:has(:checked){outline:3px solid var(--accent);outline-offset:-1px}
+.colors label:has(:focus-visible){outline:3px solid var(--ink);outline-offset:2px}
+.colors input{position:absolute;opacity:0;pointer-events:none}
+.colors svg{display:block;width:84px;margin:0 auto 6px}
+</style>
+<script>
+// Set the saved color before anything is drawn.
+{ let t="forest"; try{ t=localStorage.getItem("theme")||t }catch(e){} document.documentElement.className="t-"+t; }
+</script>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 20 C10 20 10 9 16 9 S22 23 28 15" stroke="var(--accent)" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>
+  Tonebench
+</header>
+
+<div class="banner" id="setupBanner" hidden><p id="setupText"></p><button id="setupBtn">Run setup</button></div>
+<div class="banner" id="linkBanner" hidden>
+  <p><b>Equalizer APO already has other settings.</b> They may be yours or another app's, such as Peace. Using only Tonebench keeps a backup of them.</p>
+  <button id="linkKeep" class="alt">Keep both</button><button id="linkOnly">Use only Tonebench</button>
+</div>
+<div class="banner err" id="apoBanner" hidden>
+  <p><b>Equalizer APO isn't installed.</b> Install it from equalizerapo.com, select your headphones or speakers in its Device Selector, restart Windows, then open Tonebench again.</p>
+</div>
+<div class="banner err" id="errBanner" hidden><p id="errText"></p></div>
+
+<main>
+  <nav id="presets" aria-label="Presets"></nav>
+
+  <section id="stage" aria-label="Equalizer">
+    <div id="dial">
+      <svg class="ring" id="ring" viewBox="0 0 760 642" aria-label="The EQ wrapped around a dial. Longer marks are louder.">
+        <circle cx="380" cy="380" r="196" fill="var(--deep)"/>
+        <path id="hit" d="" fill="transparent"/>
+        <g id="ticks" stroke-width="5" stroke-linecap="round" pointer-events="none"></g>
+        <g id="axis" fill="var(--muted)" font-size="14" text-anchor="middle" dominant-baseline="middle" pointer-events="none"></g>
+        <g id="nodes"></g>
+      </svg>
+      <div class="mid">
+        <div id="midF"></div>
+        <div id="midG"></div>
+        <div class="steps">
+          <button id="less" aria-label="Lower this point"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14"/></svg></button>
+          <button id="more" aria-label="Raise this point"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 10h14M10 3v14"/></svg></button>
+        </div>
+      </div>
+      <button id="power" aria-pressed="true" title="Turn all sound processing on or off (Ctrl+Alt+0)">On</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div><div id="why"></div><p id="desc"></p></div>
+    <div id="pointBox">
+      <div class="point" id="pointForm">
+        <label for="pOn" id="pTitle"></label><input type="checkbox" class="tog" id="pOn">
+        <label for="pType">Shape</label><select id="pType"><option value="PK">Peak</option><option value="LSC">Low shelf</option><option value="HSC">High shelf</option><option value="HPQ">Low cut</option><option value="LPQ">High cut</option></select>
+        <label for="pFreq">Frequency, Hz</label><input type="number" id="pFreq" min="10" max="20000" step="1">
+        <label for="pGain">Gain, dB</label><input type="number" id="pGain" min="-24" max="24" step="0.5">
+        <label for="pQ" title="Higher is narrower. You can also scroll on a point.">Narrowness</label><input type="number" id="pQ" min="0.1" max="20" step="0.1">
+      </div>
+      <div class="pair" style="margin-top:10px"><button class="btn small" id="addPt">Add point</button><button class="btn small" id="delPt">Remove</button></div>
+    </div>
+    <div>
+      <div class="kv"><span>Preamp</span><span id="kPre"></span><span>Threshold</span><span id="kThr"></span><span>Ratio</span><span id="kRatio"></span><span>Makeup</span><span id="kMake"></span></div>
+      <button class="btn small" id="levelsBtn" style="width:100%;margin-top:12px">Volume and compressor</button>
+    </div>
+    <button class="btn" id="saveBtn">Save preset</button>
+  </aside>
+</main>
+
+<footer>
+  <span id="stText">Connecting…</span><span class="sp"></span>
+  <button class="link" id="importBtn">Import</button>
+  <button class="link" id="shareBtn">Share</button>
+  <input type="file" id="importFile" accept=".json,.txt,.peace" hidden>
+  <button class="link" id="appsBtn">Apps</button>
+  <button class="link" id="hotkeysBtn">Hotkeys</button>
+  <button class="link" id="devicesBtn">Devices</button>
+  <button class="link" id="configBtn">Config</button>
+  <button class="link" id="settingsBtn">Settings</button>
+  <span id="ver"></span>
+</footer>
+
+<dialog id="welcomeDlg"><div class="dlg">
+  <h3>Welcome to Tonebench</h3>
+  <p>Pick a preset or shape your own sound on the dial. Two choices first. You can change them later in Settings and Apps.</p>
+  <div class="switchrow"><div><b>Start with Windows</b><small>Your hotkeys and app switching work as soon as you sign in.</small></div><input type="checkbox" class="tog" id="wAuto" aria-label="Start with Windows"></div>
+  <div class="switchrow"><div><b>Switch presets by app</b><small>For example, the Overwatch preset turns on when Overwatch is in front.</small></div><input type="checkbox" class="tog" id="wSwitch" checked aria-label="Switch presets by app"></div>
+  <p class="note">Everything stays on this PC. Tonebench doesn't collect or send any data.</p>
+  <div class="actions"><button class="btn main" id="welcomeDone">Get started</button></div>
+</div></dialog>
+
+<dialog id="levelsDlg"><div class="dlg">
+  <h3>Volume and compressor</h3>
+  <div class="switchrow"><div><b>Set preamp automatically</b><small>Lowers the volume just enough that boosts don't distort.</small></div><input type="checkbox" class="tog" id="autoPre" aria-label="Set preamp automatically"></div>
+  <div class="ctl"><span>Preamp</span><input type="range" id="preamp" min="-24" max="6" step="0.5" aria-label="Preamp"><output id="preOut"></output></div>
+  <div class="ctl"><span>Balance</span><input type="range" id="balance" min="-1" max="1" step="0.02" aria-label="Left and right balance"><output id="balOut"></output></div>
+  <section>
+    <div class="switchrow" style="padding:0 0 6px"><div><h4 id="dynTitle">Compressor</h4></div><input type="checkbox" class="tog" id="dynOn" aria-label="Compressor on"></div>
+    <div id="dynBody">
+      <canvas id="xfer" role="img" aria-label="How loud sounds are turned down"></canvas>
+      <div class="ctl"><span>Threshold</span><input type="range" id="thr" min="-60" max="0" step="0.5" aria-label="Threshold"><output data-for="thr"></output></div>
+      <div class="ctl"><span>Ratio</span><input type="range" id="ratio" min="1" max="20" step="0.1" aria-label="Ratio"><output data-for="ratio"></output></div>
+      <div class="ctl"><span>Attack</span><input type="range" id="att" min="0.5" max="100" step="0.5" aria-label="Attack"><output data-for="att"></output></div>
+      <div class="ctl"><span>Release</span><input type="range" id="rel" min="20" max="1000" step="5" aria-label="Release"><output data-for="rel"></output></div>
+      <div class="ctl"><span>Makeup</span><input type="range" id="makeup" min="0" max="18" step="0.5" aria-label="Makeup"><output data-for="makeup"></output></div>
+      <div class="ctl"><span>Knee</span><input type="range" id="knee" min="0" max="18" step="0.5" aria-label="Knee"><output data-for="knee"></output></div>
+      <div class="switchrow" style="padding:8px 0 0"><div><b>Limiter</b></div><input type="checkbox" class="tog" id="limOn" aria-label="Limiter on"></div>
+      <div class="ctl"><span>Ceiling</span><input type="range" id="ceil" min="-12" max="0" step="0.5" aria-label="Limiter ceiling"><output data-for="ceil"></output></div>
+    </div>
+  </section>
+  <div class="actions"><button class="btn main" id="levelsDone">Done</button></div>
+</div></dialog>
+
+<dialog id="saveDlg"><form class="dlg" id="saveForm">
+  <h3>Save preset</h3>
+  <p>Saves the EQ, volume and compressor. Using the name of one of your own presets replaces it.</p>
+  <input type="text" id="saveName" maxlength="40" placeholder="Preset name" aria-label="Preset name" style="height:48px;border-radius:14px" autocomplete="off">
+  <div class="actions"><button class="btn" type="button" id="saveCancel">Cancel</button><button class="btn main" type="submit">Save preset</button></div>
+</form></dialog>
+
+<dialog id="appsDlg"><div class="dlg">
+  <h3>Presets by app</h3>
+  <p>Tonebench switches preset when one of these programs is the window in front.</p>
+  <div class="switchrow"><div><b>Switch presets automatically</b></div><input type="checkbox" class="tog" id="autoSw" aria-label="Switch presets automatically"></div>
+  <div class="rules" id="rules"></div>
+  <div class="addrow"><input type="text" id="ruleExe" placeholder="Program file, e.g. VALORANT-Win64-Shipping.exe" aria-label="Program file name"><button class="btn" id="ruleAdd">Add</button></div>
+  <div class="pick" id="pick"></div>
+  <div class="switchrow"><div><b>When no rule matches</b><small>For example, when you're in your browser or on the desktop.</small></div>
+    <select id="fallback"></select></div>
+  <p class="note">Windows mixes all sound into one stream before it reaches your headphones, so one preset applies at a time. While a game is in front, Discord voices use the game's preset.</p>
+  <div class="actions"><button class="btn main" id="appsDone">Done</button></div>
+</div></dialog>
+
+<dialog id="shareDlg"><div class="dlg">
+  <h3>Share preset</h3>
+  <p id="shareWhat"></p>
+  <div class="share-opts">
+    <button class="share-opt" id="shareJson"><b>Tonebench file</b><small>Everything, including the compressor. For friends who use Tonebench.</small></button>
+    <button class="share-opt" id="shareTxt"><b>Equalizer APO text</b><small>EQ and preamp only. Works in Peace and Equalizer APO's own editor.</small></button>
+  </div>
+  <p class="note">Files are saved to your Downloads folder.</p>
+  <div class="actions"><button class="btn main" id="shareDone">Close</button></div>
+</div></dialog>
+
+<div class="drop" id="drop" hidden><div>Drop the preset file to import it</div></div>
+
+<dialog id="setDlg"><div class="dlg">
+  <h3>Settings</h3>
+  <fieldset class="colors" id="colors"><legend>Color</legend></fieldset>
+  <div class="switchrow"><div><b>Start with Windows</b><small>Tonebench starts in the tray, by the clock, when you sign in. Your sound settings, hotkeys and app switching work from then on.</small></div>
+    <input type="checkbox" class="tog" id="autostart" aria-label="Start with Windows"></div>
+  <p class="note">Closing the window keeps Tonebench running in the tray. To quit, right-click the tray icon and choose Quit Tonebench.</p>
+  <p class="note">To update, run the new Tonebench.exe from wherever you downloaded it. It closes this version, replaces it and keeps your presets and settings. To uninstall, use Windows Settings, then Apps.</p>
+  <div class="actions"><button class="btn main" id="setDone">Done</button></div>
+</div></dialog>
+
+<dialog id="hkDlg"><div class="dlg">
+  <h3>Hotkeys</h3>
+  <p>These work anywhere, even in a game, while Tonebench is open (minimized is fine). Ctrl+Alt+0 turns processing on or off.</p>
+  <div class="hk" id="hkList"></div>
+  <div class="actions"><button class="btn main" id="hkDone">Done</button></div>
+</div></dialog>
+
+<dialog id="cfgDlg"><div class="dlg">
+  <h3>Equalizer APO config</h3>
+  <p id="cfgPath"></p>
+  <pre id="cfgText"></pre>
+  <div class="actions"><button class="btn" id="restoreBtn">Restore my original config</button><button class="btn main" id="cfgDone">Close</button></div>
+</div></dialog>
+
+
+
+<div class="gone" id="gone" hidden><div>Tonebench is open in another window</div><button class="btn main" id="reclaim">Use this window</button></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const TOKEN = location.hash.slice(1), WIN = Math.random().toString(36).slice(2);
+const $ = id => document.getElementById(id);
+const FMIN=10, FMAX=20000, FS=48000;
+const isCut = b => b.type==="HPQ"||b.type==="LPQ";
+
+let S=null, sound=null, enabled=true, active="", base="";
+let version=-1, sel=-1, dirtyAt=0, sendTimer=null, dragging=null, gone=false;
+
+async function api(path, body){
+  const r = await fetch(path,{method: body===undefined?"GET":"POST", headers:{"X-Token":TOKEN,"X-Window":WIN,"Content-Type":"application/json"}, body: body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.remove("show"),1600); }
+function strongest(){ let s=sound.bands.length?0:-1; sound.bands.forEach((b,i)=>{ if(Math.abs(b.gain)>Math.abs(sound.bands[s].gain)) s=i; }); return s; }
+
+function adopt(snap){
+  const first=!sound, was=active;
+  S=snap; version=snap.version; sound=structuredClone(snap.state.sound);
+  enabled=snap.state.enabled; active=snap.state.active;
+  if(active) base=active;
+  if(first||active!==was||sel>=sound.bands.length||sel<0) sel=strongest();
+  renderAll();
+}
+
+// ---------- DSP for display (RBJ cookbook, same as backend) ----------
+function coefs(b){
+  const w0=2*Math.PI*b.freq/FS, cw=Math.cos(w0), sw=Math.sin(w0), q=b.q>0?b.q:0.707, al=sw/(2*q), A=Math.pow(10,b.gain/40);
+  let b0,b1,b2,a0,a1,a2;
+  if(b.type==="LSC"){const s=2*Math.sqrt(A)*al;b0=A*((A+1)-(A-1)*cw+s);b1=2*A*((A-1)-(A+1)*cw);b2=A*((A+1)-(A-1)*cw-s);a0=(A+1)+(A-1)*cw+s;a1=-2*((A-1)+(A+1)*cw);a2=(A+1)+(A-1)*cw-s;}
+  else if(b.type==="HSC"){const s=2*Math.sqrt(A)*al;b0=A*((A+1)+(A-1)*cw+s);b1=-2*A*((A-1)+(A+1)*cw);b2=A*((A+1)+(A-1)*cw-s);a0=(A+1)-(A-1)*cw+s;a1=2*((A-1)-(A+1)*cw);a2=(A+1)-(A-1)*cw-s;}
+  else if(b.type==="HPQ"){b0=(1+cw)/2;b1=-(1+cw);b2=(1+cw)/2;a0=1+al;a1=-2*cw;a2=1-al;}
+  else if(b.type==="LPQ"){b0=(1-cw)/2;b1=1-cw;b2=(1-cw)/2;a0=1+al;a1=-2*cw;a2=1-al;}
+  else {b0=1+al*A;b1=-2*cw;b2=1-al*A;a0=1+al/A;a1=-2*cw;a2=1-al/A;}
+  return [b0,b1,b2,a0,a1,a2];
+}
+function mag(c,f){
+  const w=2*Math.PI*f/FS,c1=Math.cos(w),s1=Math.sin(w),c2=Math.cos(2*w),s2=Math.sin(2*w);
+  const nr=c[0]+c[1]*c1+c[2]*c2, ni=-(c[1]*s1+c[2]*s2), dr=c[3]+c[4]*c1+c[5]*c2, di=-(c[4]*s1+c[5]*s2);
+  return 10*Math.log10((nr*nr+ni*ni)/(dr*dr+di*di));
+}
+function autoPre(){
+  let pk=0; const cs=sound.bands.filter(b=>b.on).map(coefs);
+  for(let i=0;i<400;i++){const f=10*Math.pow(2000,i/399);let g=0;for(const c of cs)g+=mag(c,f);if(g>pk)pk=g;}
+  return -Math.ceil(pk*10)/10;
+}
+
+
+
+// ---------- dial ----------
+const N=121, CX=380, CY=380, R0=212, BASE=50, SWEEP=240, START=150, NS="http://www.w3.org/2000/svg";
+const U=f=>Math.log(f/FMIN)/Math.log(FMAX/FMIN), FQ=u=>FMIN*Math.pow(FMAX/FMIN,u);
+const rad=u=>(START+SWEEP*u)*Math.PI/180;
+const pt=(u,r)=>[CX+r*Math.cos(rad(u)),CY+r*Math.sin(rad(u))];
+const still=matchMedia("(prefers-reduced-motion: reduce)");
+let target=new Array(N).fill(0), disp=target.slice(), scale=9, scaleT=9, raf=0;
+const svg=(t,p,a={})=>{ const e=document.createElementNS(NS,t); for(const k in a) e.setAttribute(k,a[k]); p.appendChild(e); return e; };
+const TICKS=Array.from({length:N},()=>svg("line",$("ticks")));
+for(const [f,l] of [[10,"10"],[30,"30"],[100,"100"],[1000,"1k"],[10000,"10k"],[20000,"20k"]]){ const [x,y]=pt(U(f),166); svg("text",$("axis"),{x,y}).textContent=l; }
+{ const a=pt(0,R0),b=pt(1,R0),c=pt(1,368),d=pt(0,368); $("hit").setAttribute("d",`M${a}A${R0} ${R0} 0 1 1 ${b}L${c}A368 368 0 1 0 ${d}Z`); }
+
+const lenOf=v=>clamp(BASE+v*scale,4,136);
+function at(u){ const x=clamp(u,0,1)*(N-1), i=Math.min(N-2,Math.floor(x)); return disp[i]+(disp[i+1]-disp[i])*(x-i); }
+function retarget(){
+  const cs=enabled?sound.bands.filter(b=>b.on).map(coefs):[];
+  target=TICKS.map((_,i)=>{ const f=FQ(i/(N-1)); return cs.reduce((a,c)=>a+mag(c,f),0); });
+  // Fit big boosts and cuts on the ring; held steady while dragging.
+  if(!dragging) scaleT=Math.min(9, 84/Math.max(1,...target), 46/Math.min(8,Math.max(1,...target.map(v=>-v))));
+  if(!raf) raf=requestAnimationFrame(step);
+}
+function step(){
+  raf=0; let far=Math.abs(scaleT-scale)*2;
+  scale+=(scaleT-scale)*.25;
+  disp=disp.map((v,i)=>{ const e=target[i]-v; far=Math.max(far,Math.abs(e)); return v+e*(dragging?.6:.25); });
+  if(far<.02||still.matches||document.hidden){ disp=target.slice(); scale=scaleT; } else raf=requestAnimationFrame(step);
+  paint();
+}
+function paint(){
+  TICKS.forEach((el,i)=>{
+    const u=i/(N-1), v=disp[i], a=pt(u,R0), c=pt(u,R0+lenOf(v));
+    el.setAttribute("x1",a[0]); el.setAttribute("y1",a[1]); el.setAttribute("x2",c[0]); el.setAttribute("y2",c[1]);
+    el.setAttribute("stroke", `var(--t${!enabled?0:v>2?4:v>.4?3:v>-1?2:1})`);
+  });
+  const box=$("nodes");
+  while(box.children.length>sound.bands.length) box.lastChild.remove();
+  while(box.children.length<sound.bands.length){
+    const i=box.children.length, g=svg("g",box,{class:"node",tabindex:0,role:"slider","aria-valuemin":-24,"aria-valuemax":24});
+    svg("circle",g,{class:"halo",r:22,fill:"transparent"}); svg("circle",g,{"stroke-width":3,stroke:"var(--ink)"});
+    g.addEventListener("pointerdown",e=>startDrag(e,i)); g.addEventListener("keydown",e=>nodeKey(e,i));
+    g.addEventListener("focus",()=>{ if(sel!==i){ sel=i; renderPoint(); paint(); } });
+  }
+  sound.bands.forEach((b,i)=>{
+    const g=box.children[i], u=U(b.freq), [x,y]=pt(u,R0+lenOf(at(u))+20), s=i===sel, dot=g.lastChild;
+    g.setAttribute("transform",`translate(${x} ${y})`); g.setAttribute("opacity",b.on?1:.45);
+    g.setAttribute("aria-label",`Point ${i+1}, ${fmtHz(b.freq)}`); g.setAttribute("aria-valuenow",b.gain); g.setAttribute("aria-valuetext",isCut(b)?TYPES[b.type]:sgn(b.gain)+" dB");
+    dot.setAttribute("r",s?10.5:6.5); dot.setAttribute("fill",s?(enabled?"var(--accent)":"var(--muted)"):"var(--body)");
+  });
+}
+const TYPES={PK:"Peak",LSC:"Low shelf",HSC:"High shelf",HPQ:"Low cut",LPQ:"High cut"};
+function fmtHz(f){ return f>=1000 ? (f/1000).toFixed(f>=10000?1:2).replace(/\.?0+$/,"")+" kHz" : Math.round(f)+" Hz"; }
+function sgn(v){ v=Math.round(v*10)/10; return (v>0?"+":v<0?"\u2212":"")+Math.abs(v).toFixed(1); }
+
+function polar(e){ const r=$("ring").getBoundingClientRect(), k=760/r.width, x=(e.clientX-r.left)*k-CX, y=(e.clientY-r.top)*k-CY; return {deg:Math.atan2(y,x)*180/Math.PI, r:Math.hypot(x,y)}; }
+function startDrag(e,i){
+  if(e.button) return;
+  e.preventDefault(); e.stopPropagation();
+  const g=$("nodes").children[i], b=sound.bands[i]; g.focus({preventScroll:true}); sel=i;
+  let last=polar(e), u=U(b.freq), gain=b.gain; dragging={i};
+  g.setPointerCapture(e.pointerId); $("ring").classList.add("dragging"); renderPoint(); paint();
+  const move=ev=>{
+    const p=polar(ev), k=ev.shiftKey?.2:1; let d=p.deg-last.deg; d-=360*Math.round(d/360);
+    u=clamp(u+d/SWEEP*k,0,1); gain=clamp(gain+(p.r-last.r)/scale*k,-24,24); last=p;
+    b.freq=Math.round(FQ(u)); if(!isCut(b)) b.gain=Math.round(gain*10)/10;
+    edited();
+  };
+  const up=()=>{ g.removeEventListener("pointermove",move); g.removeEventListener("pointerup",up); g.removeEventListener("pointercancel",up); dragging=null; $("ring").classList.remove("dragging"); retarget(); };
+  g.addEventListener("pointermove",move); g.addEventListener("pointerup",up); g.addEventListener("pointercancel",up);
+}
+function nodeKey(e,i){
+  const b=sound.bands[i], m={ArrowUp:[1,.5],ArrowDown:[1,-.5],ArrowLeft:[.95,0],ArrowRight:[1.05,0]}[e.key]; if(!m) return;
+  e.preventDefault(); b.freq=clamp(Math.round(b.freq*m[0]+(m[0]>1?.5:m[0]<1?-.5:0)),FMIN,FMAX); nudge(m[1]);
+}
+function nudge(d){ const b=sound.bands[sel]; if(!b) return; if(!isCut(b)) b.gain=clamp(Math.round((b.gain+d)*10)/10,-24,24); edited(); }
+$("less").onclick=()=>nudge(-.5); $("more").onclick=()=>nudge(.5);
+function addPoint(freq,gain){
+  if(sound.bands.length>=16){ toast("16 points is the limit"); return; }
+  sound.bands.push({on:true,type:"PK",freq:Math.round(freq),gain:Math.round(gain*10)/10,q:1}); sel=sound.bands.length-1; edited();
+}
+function removePoint(){ if(sel<0) return; sound.bands.splice(sel,1); sel=Math.min(sel,sound.bands.length-1); edited(); }
+$("ring").addEventListener("dblclick",e=>{
+  if(e.target.closest(".node")) return; const p=polar(e); if(p.r<R0-14||p.r>372) return;
+  let d=p.deg-START; d-=360*Math.floor(d/360); if(d>SWEEP) return;
+  addPoint(FQ(d/SWEEP), clamp((p.r-R0-BASE-20)/scale,-12,12));
+});
+$("ring").addEventListener("wheel",e=>{
+  const n=e.target.closest(".node"); if(!n) return; e.preventDefault();
+  sel=[...$("nodes").children].indexOf(n); const b=sound.bands[sel];
+  b.q=Math.round(clamp(b.q*Math.pow(1.1,e.deltaY>0?-1:1),.1,20)*100)/100; edited();
+},{passive:false});
+addEventListener("keydown",e=>{
+  if(e.target.closest("input,select")||document.querySelector("dialog[open]")||!sound) return;
+  if(e.key==="Delete"||e.key==="Backspace") removePoint();
+});
+function fit(){ const r=$("stage").getBoundingClientRect(); $("dial").style.transform=`scale(${Math.min(r.width/764,r.height/646,1.5)})`; }
+new ResizeObserver(fit).observe($("stage"));
+
+// ---------- selected point ----------
+$("addPt").onclick=()=>{ const f=[1000,250,4000,80,8000,500,2000,12000,150,3000].find(f=>!sound.bands.some(b=>Math.abs(U(b.freq)-U(f))<.02))||1000; addPoint(f,0); };
+$("delPt").onclick=removePoint;
+$("pOn").onchange=()=>{ sound.bands[sel].on=$("pOn").checked; edited(); };
+$("pType").onchange=()=>{ const b=sound.bands[sel]; b.type=$("pType").value; if(isCut(b)){ b.q=.71; b.gain=0; } edited(); };
+for(const [id,k,lo,hi] of [["pFreq","freq",10,20000],["pGain","gain",-24,24],["pQ","q",.1,20]]){
+  $(id).oninput=()=>{ const v=parseFloat($(id).value); if(isFinite(v)&&v>=lo&&v<=hi){ sound.bands[sel][k]=v; edited(); } };
+  $(id).onblur=()=>renderPoint();
+}
+function renderPoint(){
+  const b=sound.bands[sel], n=sound.bands.length;
+  $("pointForm").hidden=!b; $("delPt").hidden=!b; $("addPt").disabled=n>=16;
+  $("less").disabled=$("more").disabled=!b||isCut(b);
+  $("midF").textContent=b?fmtHz(b.freq):"No EQ points";
+  $("midG").textContent=!b?"Flat":isCut(b)?TYPES[b.type]:sgn(b.gain)+" dB";
+  if(!b) return;
+  $("pTitle").textContent=`Point ${sel+1} of ${n}`; $("pOn").checked=b.on; $("pType").value=b.type; $("pGain").disabled=isCut(b);
+  for(const [id,v] of [["pFreq",Math.round(b.freq)],["pGain",b.gain],["pQ",b.q]]) if(document.activeElement!==$(id)) $(id).value=v;
+}
+function edited(){ changed(); renderPoint(); retarget(); }
+
+// ---------- compressor ----------
+const DYN = {thr:["dB",v=>sgn(v)], ratio:["",v=>v.toFixed(1)+":1"], att:["ms",v=>v<10?v.toFixed(1):v.toFixed(0)], rel:["ms",v=>v.toFixed(0)], makeup:["dB",v=>sgn(v)], knee:["dB",v=>v.toFixed(1)], ceil:["dB",v=>sgn(v)]};
+for(const k of Object.keys(DYN)) $(k).addEventListener("input", ()=>{ sound.dyn[k]=parseFloat($(k).value); changed(); renderDyn(); });
+$("dynOn").onchange=()=>{ sound.dyn.on=$("dynOn").checked; changed(); renderDyn(); };
+$("limOn").onchange=()=>{ sound.dyn.limiter=$("limOn").checked; changed(); renderDyn(); };
+$("levelsBtn").onclick=()=>{ $("levelsDlg").showModal(); renderDyn(); };
+$("levelsDone").onclick=()=>$("levelsDlg").close();
+function curve(d,x){
+  const over=x-d.thr, slope=1-1/d.ratio, k=d.knee;
+  if(k>0 && 2*over>-k && 2*over<k){ const z=over+k/2; return x - slope*z*z/(2*k); }
+  return over<=0 ? x : x - slope*over;
+}
+function renderDyn(){
+  const d=sound.dyn, off=!d.on;
+  $("kThr").textContent=off?"Off":sgn(d.thr)+" dB"; $("kRatio").textContent=off?"Off":d.ratio.toFixed(1).replace(".0","")+":1"; $("kMake").textContent=off?"Off":sgn(d.makeup)+" dB";
+  $("dynOn").checked=d.on; $("limOn").checked=d.limiter;
+  for(const [k,[u,fmt]] of Object.entries(DYN)){ if(document.activeElement!==$(k)) $(k).value=d[k]; document.querySelector(`output[data-for="${k}"]`).textContent=fmt(d[k])+" "+u; }
+  $("dynBody").classList.toggle("dim",off); $("dynBody").inert=off; $("ceil").disabled=!d.limiter;
+  $("dynTitle").textContent = S&&!S.apo.pluginOK&&S.apo.found&&d.on ? "Compressor (needs setup)" : "Compressor";
+  if(!$("levelsDlg").open) return;
+  const cv=$("xfer"), w=cv.clientWidth, h=cv.clientHeight, dpr=devicePixelRatio||1; cv.width=w*dpr; cv.height=h*dpr;
+  const c=cv.getContext("2d"); c.scale(dpr,dpr);
+  const X=v=>(v+60)/60*w, Y=v=>h-8-(v+60)/60*(h-16);
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n); c.strokeStyle=css("--edge"); c.setLineDash([3,5]); c.beginPath(); c.moveTo(X(-60),Y(-60)); c.lineTo(X(0),Y(0)); c.stroke(); c.setLineDash([]);
+  c.beginPath(); for(let i=0;i<=120;i++){ const x=-60+i/2; let y=curve(d,x)+d.makeup; if(d.limiter) y=Math.min(y,d.ceil); c.lineTo(X(x),Y(Math.min(y,6))); }
+  c.strokeStyle=css("--accent"); c.lineWidth=3; c.stroke();
+}
+
+// ---------- preamp / balance ----------
+$("autoPre").onchange=()=>{ sound.autoPreamp=$("autoPre").checked; if(!sound.autoPreamp) sound.preamp=autoPre(); changed(); };
+$("preamp").oninput=()=>{ sound.preamp=parseFloat($("preamp").value); changed(); };
+$("balance").oninput=()=>{ sound.balance=parseFloat($("balance").value); if(Math.abs(sound.balance)<0.03) sound.balance=0; changed(); };
+function renderPre(){
+  const p=sound.autoPreamp?autoPre():sound.preamp, bal=sound.balance||0;
+  $("autoPre").checked=sound.autoPreamp; $("preamp").disabled=sound.autoPreamp;
+  if(document.activeElement!==$("preamp")) $("preamp").value=p;
+  if(document.activeElement!==$("balance")) $("balance").value=bal;
+  $("preOut").textContent=$("kPre").textContent=sgn(p)+" dB";
+  $("balOut").textContent = bal===0?"Center":(bal<0?"L ":"R ")+Math.round(Math.abs(bal)*100)+"%";
+}
+
+// ---------- presets ----------
+function renderPresets(){
+  const nav=$("presets"), top=nav.scrollTop; nav.innerHTML=""; let mine=false;
+  for(const p of S.presets){
+    const row=document.createElement("div"), b=document.createElement("button"); row.className="pr"; row.append(b);
+    b.textContent=p.name; b.title=p.desc||p.name; b.setAttribute("aria-pressed",String(p.name===active));
+    b.onclick=async()=>{ await flush(); adopt(await api("/api/preset/apply",{name:p.name})); };
+    if(!p.builtIn){
+      if(!mine){ mine=true; row.classList.add("first"); }
+      const x=document.createElement("button"); x.className="x"; x.setAttribute("aria-label","Delete "+p.name); x.title="Delete "+p.name;
+      x.innerHTML='<svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg>';
+      x.onclick=async()=>{ if(!confirm(`Delete the preset "${p.name}"?`)) return; adopt(await api("/api/preset/delete",{name:p.name})); toast("Deleted "+p.name); };
+      row.append(x);
+    }
+    nav.append(row);
+  }
+  nav.scrollTop=top; nav.querySelector("[aria-pressed=true]")?.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+$("saveBtn").onclick=()=>{ const own=S.presets.find(p=>p.name===base&&!p.builtIn); $("saveName").value=own?base:""; $("saveDlg").showModal(); $("saveName").select(); };
+$("saveCancel").onclick=()=>$("saveDlg").close();
+$("saveForm").onsubmit=async e=>{ e.preventDefault(); const name=$("saveName").value.trim(); if(!name) return $("saveName").focus();
+  try{ await flush(); adopt(await api("/api/preset/save",{name})); $("saveDlg").close(); toast("Saved "+name); }catch(err){ toast(err.message.trim()); } };
+
+// ---------- color ----------
+const THEMES={forest:"Forest",midnight:"Midnight",ember:"Ember"};
+function setTheme(t){
+  if(!THEMES[t]) t="forest";
+  document.documentElement.className="t-"+t; try{ localStorage.setItem("theme",t); }catch(e){}
+  document.querySelector("meta[name=theme-color]").content=getComputedStyle(document.documentElement).getPropertyValue("--body").trim();
+  const r=document.querySelector(`#colors input[value=${t}]`); if(r) r.checked=true;
+}
+{ const lens=[4,5,7,9,10,9,7,5,4,5,8,12,15,16,14,11,8,7,7];
+  for(const [id,name] of Object.entries(THEMES)){
+    const l=document.createElement("label"); l.className="t-"+id;
+    l.innerHTML=`<input type="radio" name="theme" value="${id}"><svg viewBox="0 0 84 66" aria-hidden="true"><circle cx="42" cy="42" r="19" fill="var(--deep)"/>${lens.map((n,i)=>{ const a=(150+240*i/18)*Math.PI/180, x=Math.cos(a), y=Math.sin(a); return `<path d="M${42+22*x} ${42+22*y}L${42+(22+n)*x} ${42+(22+n)*y}" stroke="var(--t${n>11?4:n>7?3:n>5?2:1})" stroke-width="3" stroke-linecap="round"/>`; }).join("")}</svg>${name}`;
+    l.firstChild.onchange=async()=>{ setTheme(id); S=await api("/api/settings",{theme:id}); version=S.version; };
+    $("colors").append(l);
+  } }
+
+// ---------- first run / other settings in Equalizer APO ----------
+$("welcomeDlg").oncancel=e=>e.preventDefault();
+$("welcomeDone").onclick=async()=>{ const snap=await api("/api/welcome",{autostart:$("wAuto").checked,autoSwitch:$("wSwitch").checked}); $("welcomeDlg").close(); adopt(snap); };
+$("linkKeep").onclick=async()=>{ adopt(await api("/api/link",{keep:true})); toast("Tonebench now runs after your other settings"); };
+$("linkOnly").onclick=async()=>{ adopt(await api("/api/link",{keep:false})); toast("Using only Tonebench"); };
+
+// ---------- power / status ----------
+$("power").onclick=()=>{ enabled=!enabled; send(); renderPower(); renderAbout(); retarget(); };
+function renderPower(){ $("power").setAttribute("aria-pressed",String(enabled)); $("power").textContent=enabled?"On":"Off"; }
+function renderAbout(){
+  const p=S.presets.find(p=>p.name===active), r=S.state.autoSwitch&&S.autoReason;
+  $("why").textContent = !enabled?"Sound processing is off" : !active?"Not saved yet" : r&&!r.startsWith("Paused")?r : "Picked by you";
+  $("desc").textContent = !active ? (base?"Edited from "+base:"Your own settings")+(S.state.autoSwitch?". Switching by app is paused until you save it or pick a preset.":"") : p?.desc||"Your preset";
+}
+function lost(){ $("stText").textContent="Lost connection to Tonebench"; $("stText").className="bad"; }
+function renderStatus(){
+  const a=S.apo;
+  $("apoBanner").hidden=a.found;
+  const taken=a.found&&a.writable&&!S.needsSetup&&enabled&&a.link==="taken";
+  $("setupBanner").hidden=!S.needsSetup;
+  $("setupText").innerHTML = a.writable
+    ? "<b>Run setup again.</b> This version updates the compressor and tightens who can change Equalizer APO's settings. Windows will ask you to approve this."
+    : "<b>One-time setup.</b> Tonebench needs permission to change Equalizer APO's settings and to install its compressor. Windows will ask you to approve this once.";
+  $("linkBanner").hidden=!taken;
+  if(!S.state.welcomed && !$("welcomeDlg").open) $("welcomeDlg").showModal();
+  $("errBanner").hidden=!S.error; $("errText").textContent=S.error||"";
+  const ok=a.found&&a.writable&&!taken;
+  $("stText").className=ok?"":"bad";
+  $("stText").textContent = !a.found?"Equalizer APO not found":!a.writable||(S.needsSetup&&enabled&&a.link!=="ok")?"Waiting for setup":taken?"Not in use yet":enabled?"Live in Equalizer APO":"Bypassed in Equalizer APO";
+  $("ver").textContent=S.appVersion;
+  renderAbout();
+}
+function renderAll(){ setTheme(S.state.theme); renderPresets(); renderPower(); renderStatus(); renderPoint(); renderPre(); renderDyn(); retarget(); }
+
+// ---------- sync ----------
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function changed(){
+  if(active){ active=""; renderPresets(); renderAbout(); }
+  dirtyAt=Date.now(); clearTimeout(sendTimer); sendTimer=setTimeout(send,140);
+  renderPre();
+}
+async function send(){
+  clearTimeout(sendTimer); sendTimer=null;
+  try{ const snap=await api("/api/sound",{sound,enabled,active}); S=snap; version=snap.version; renderStatus(); }catch(e){ lost(); }
+}
+async function flush(){ if(sendTimer) await send(); }
+async function poll(){
+  if(gone) return;
+  try{
+    const p=await api("/api/ping");
+    if(p.window && p.window!==WIN){ stepAside(); return; }
+    if(p.version!==version && !dragging && !sendTimer && Date.now()-dirtyAt>800) adopt(await api("/api/state"));
+    else if($("stText").className==="bad") renderStatus();
+  }catch(e){ lost(); }
+}
+// Only one Tonebench window at a time: the newest one wins, older ones close.
+function stepAside(){ gone=true; document.title="Tonebench is open in another window"; $("gone").hidden=false; window.close(); }
+$("reclaim").onclick=async()=>{ await api("/api/claim",{}); gone=false; document.title="Tonebench"; $("gone").hidden=true; adopt(await api("/api/state")); };
+
+// ---------- dialogs ----------
+$("hotkeysBtn").onclick=()=>{
+  const list=$("hkList"); list.innerHTML="";
+  const hk=[...(S.state.hotkeys||[])];
+  for(let i=0;i<9;i++){
+    const l=document.createElement("span"); l.textContent="Ctrl+Alt+"+(i+1);
+    const s=document.createElement("select"); s.innerHTML=`<option value="">Nothing</option>`+S.presets.map(p=>`<option>${p.name.replace(/</g,"&lt;")}</option>`).join("");
+    s.value=hk[i]||""; s.onchange=async ()=>{ hk[i]=s.value; while(hk.length&&!hk[hk.length-1]) hk.pop(); S=await api("/api/hotkeys",{hotkeys:hk.map(x=>x||"")}); version=S.version; };
+    list.append(l,s);
+  }
+  $("hkDlg").showModal();
+};
+$("hkDone").onclick=()=>$("hkDlg").close();
+
+// ---------- apps ----------
+let rules=[];
+function presetOptions(sel, withKeep){
+  return (withKeep?`<option value="">Keep the current preset</option>`:"")+S.presets.map(p=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`).join("");
+}
+function esc(t){ return String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function renderRules(){
+  const box=$("rules"); box.innerHTML="";
+  if(!rules.length){ box.innerHTML=`<p class="note" style="margin:0">No apps yet. Add one below.</p>`; }
+  rules.forEach((r,i)=>{
+    const el=document.createElement("div"); el.className="rule";
+    el.innerHTML=`<div><b>${esc(r.name||r.exe)}</b><small>${esc(r.exe)}</small></div><select aria-label="Preset for ${esc(r.name)}">${presetOptions(r.preset)}</select><button class="icon-btn" title="Remove ${esc(r.name)}">Remove</button>`;
+    el.querySelector("select").onchange=e=>{ r.preset=e.target.value; saveRules(); };
+    el.querySelector("button").onclick=()=>{ rules.splice(i,1); saveRules(); renderRules(); };
+    box.appendChild(el);
+  });
+  $("autoSw").checked=S.state.autoSwitch;
+  $("fallback").innerHTML=presetOptions(S.state.fallback,true); $("fallback").value=S.state.fallback||"";
+  $("rules").classList.toggle("dim",!S.state.autoSwitch);
+}
+async function saveRules(){ S=await api("/api/rules",{rules}); version=S.version; rules=structuredClone(S.state.rules); renderStatus(); }
+function addRule(exe,name){
+  exe=exe.trim(); if(!exe) return;
+  if(!/\.exe$/i.test(exe)) exe+=".exe";
+  if(rules.some(r=>r.exe.toLowerCase()===exe.toLowerCase())){ toast(exe+" is already in the list"); return; }
+  rules.push({exe, name:name||exe.replace(/\.exe$/i,""), preset: "Flat"});
+  saveRules().then(renderRules); toast("Added "+(name||exe));
+}
+async function loadRunning(){
+  const pick=$("pick"); pick.innerHTML=`<span class="note" style="margin:0">Running now:</span>`;
+  try{
+    const apps=await api("/api/apps/running");
+    for(const a of apps){
+      if(rules.some(r=>r.exe.toLowerCase()===a.exe.toLowerCase())) continue;
+      const b=document.createElement("button"); b.textContent=a.exe.replace(/\.exe$/i,""); b.title=a.title+" ("+a.exe+")";
+      b.onclick=()=>{ addRule(a.exe, a.exe.replace(/\.exe$/i,"")); b.remove(); };
+      pick.appendChild(b);
+    }
+    if(pick.children.length===1) pick.innerHTML="";
+  }catch(e){ pick.innerHTML=""; }
+}
+$("appsBtn").onclick=async ()=>{ await flush(); S=await api("/api/state"); version=S.version; rules=structuredClone(S.state.rules||[]); renderRules(); loadRunning(); $("appsDlg").showModal(); };
+$("appsDone").onclick=()=>{ $("appsDlg").close(); adoptLater(); };
+$("autoSw").onchange=async ()=>{ S=await api("/api/settings",{autoSwitch:$("autoSw").checked}); version=S.version; renderRules(); renderStatus(); };
+$("fallback").onchange=async ()=>{ S=await api("/api/settings",{fallback:$("fallback").value}); version=S.version; };
+$("ruleAdd").onclick=()=>{ addRule($("ruleExe").value); $("ruleExe").value=""; };
+$("ruleExe").onkeydown=e=>{ if(e.key==="Enter") $("ruleAdd").onclick(); };
+function adoptLater(){ version=-1; }
+
+// ---------- import / share ----------
+function presetName(){ return active || "My preset"; }
+function download(name, text, type){
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type}));
+  a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function safeFile(n){ return n.replace(/[^\p{L}\p{N} ._-]+/gu,"").trim()||"preset"; }
+function apoText(snd, name){
+  const n=v=>String(Math.round(v*100)/100);
+  const pre = snd.autoPreamp ? autoPreFor(snd) : snd.preamp;
+  let t=`# ${name} - exported from Tonebench\nPreamp: ${n(pre)} dB\n`;
+  for(const b of snd.bands){ if(!b.on) continue;
+    t += (b.type==="HPQ"||b.type==="LPQ") ? `Filter: ON ${b.type} Fc ${n(b.freq)} Hz Q ${n(b.q)}\n` : `Filter: ON ${b.type} Fc ${n(b.freq)} Hz Gain ${n(b.gain)} dB Q ${n(b.q)}\n`; }
+  return t;
+}
+function autoPreFor(snd){ const keep=sound; sound=snd; const v=autoPre(); sound=keep; return v; }
+$("shareBtn").onclick=async ()=>{ await flush(); $("shareWhat").textContent = active ? `Shares the "${active}" preset.` : "Shares your current, unsaved settings."; $("shareDlg").showModal(); };
+$("shareDone").onclick=()=>$("shareDlg").close();
+$("shareJson").onclick=()=>{ const name=presetName(); const desc=(S.presets.find(p=>p.name===active)||{}).desc||"";
+  download(safeFile(name)+".tonebench.json", JSON.stringify({tonebench:1,name,desc,sound},null,2),"application/json"); toast("Saved "+safeFile(name)+".tonebench.json"); };
+$("shareTxt").onclick=()=>{ const name=presetName(); download(safeFile(name)+" - Equalizer APO.txt", apoText(sound,name),"text/plain"); toast("Saved "+safeFile(name)+" - Equalizer APO.txt"); };
+
+const TYPEMAP={PK:"PK",PEQ:"PK",MODAL:"PK",LS:"LSC",LSC:"LSC",LSQ:"LSC",HS:"HSC",HSC:"HSC",HSQ:"HSC",HP:"HPQ",HPQ:"HPQ",LP:"LPQ",LPQ:"LPQ"};
+function parsePreset(text, fileName){
+  const base=fileName.replace(/\.(tonebench\.json|json|txt|peace)$/i,"").replace(/ - Equalizer APO$/i,"");
+  const trimmed=text.trim();
+  if(trimmed.startsWith("{")){
+    const j=JSON.parse(trimmed);
+    if(!j.sound||!Array.isArray(j.sound.bands)) throw new Error("This JSON file isn't a Tonebench preset.");
+    return {name:j.name||base, desc:j.desc||"", sound:j.sound};
+  }
+  const bands=[]; let preamp=null;
+  for(const line of trimmed.split(/\r?\n/)){
+    const l=line.trim(); if(!l||l.startsWith("#")) continue;
+    let m=l.match(/^Preamp:\s*(-?[\d.]+)\s*dB/i); if(m){ preamp=(preamp||0)+parseFloat(m[1]); continue; }
+    m=l.match(/^Filter\s*\d*:\s*ON\s+([A-Z]+)\s+Fc\s+([\d.]+)\s*Hz(?:\s+Gain\s+(-?[\d.]+)\s*dB)?(?:\s+Q\s+([\d.]+))?/i);
+    if(m){ const t=TYPEMAP[m[1].toUpperCase()]; if(!t) continue;
+      bands.push({on:true,type:t,freq:parseFloat(m[2]),gain:m[3]?parseFloat(m[3]):0,q:m[4]?parseFloat(m[4]):(t==="PK"?1:0.71)}); }
+  }
+  if(!bands.length && preamp===null) throw new Error("No EQ settings found in that file. Peace users: use Export in Peace to save an Equalizer APO config, then import that.");
+  return {name:base, desc:"Imported from "+fileName, sound:{preamp:preamp||0, autoPreamp:preamp===null, balance:0, bands:bands.slice(0,16), dyn:{...sound.dyn,on:false}}};
+}
+async function importFile(f){
+  if(!f) return;
+  if(f.size>512*1024){ toast("That file is too big to be a preset"); return; }
+  try{
+    const p=parsePreset(await f.text(), f.name);
+    await flush(); adopt(await api("/api/preset/import",p)); toast("Imported "+S.state.active);
+  }catch(e){ alert(e.message); }
+}
+$("importBtn").onclick=()=>$("importFile").click();
+$("importFile").onchange=e=>{ importFile(e.target.files[0]); e.target.value=""; };
+let dragDepth=0;
+window.addEventListener("dragenter",e=>{ if([...e.dataTransfer.types].includes("Files")){ dragDepth++; $("drop").hidden=false; } });
+window.addEventListener("dragleave",()=>{ if(--dragDepth<=0){ dragDepth=0; $("drop").hidden=true; } });
+window.addEventListener("dragover",e=>e.preventDefault());
+window.addEventListener("drop",e=>{ e.preventDefault(); dragDepth=0; $("drop").hidden=true; importFile(e.dataTransfer.files[0]); });
+
+// ---------- settings ----------
+$("settingsBtn").onclick=async ()=>{ S=await api("/api/state"); version=S.version; $("autostart").checked=S.autostart; $("setDlg").showModal(); };
+$("autostart").onchange=async ()=>{ S=await api("/api/settings",{autostart:$("autostart").checked}); version=S.version; $("autostart").checked=S.autostart; renderStatus(); toast(S.autostart?"Tonebench will start with Windows":"Tonebench won't start with Windows"); };
+$("setDone").onclick=()=>$("setDlg").close();
+$("configBtn").onclick=async ()=>{ await flush(); S=await api("/api/state"); version=S.version;
+  $("cfgPath").textContent = S.apo.found ? S.apo.configDir+"\\Tonebench.txt" : "Equalizer APO not found";
+  $("cfgText").textContent=S.config; $("cfgDlg").showModal(); };
+$("cfgDone").onclick=()=>$("cfgDlg").close();
+$("restoreBtn").onclick=async ()=>{ if(!confirm("Take Tonebench out of Equalizer APO and put back the settings you had before? Tonebench will switch off.")) return; adopt(await api("/api/restore",{})); $("cfgDlg").close(); toast("Original config restored"); };
+$("devicesBtn").onclick=async ()=>{ const r=await api("/api/devices",{}); toast(r.error||"Opening Equalizer APO Device Selector"); };
+$("setupBtn").onclick=async ()=>{ $("setupBtn").disabled=true; $("setupBtn").textContent="Waiting for Windows…";
+  try{ adopt(await api("/api/setup",{})); if(S.apo.writable) toast("Setup complete"); } finally { $("setupBtn").disabled=false; $("setupBtn").textContent="Run setup"; } };
+
+
+(async ()=>{
+  try{ await api("/api/claim",{}); adopt(await api("/api/state")); }
+  catch(e){ $("stText").textContent="Couldn't reach Tonebench. Close this window and start Tonebench again."; $("stText").className="bad"; return; }
+  setInterval(poll,1500);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+dist/
+app/app.rc
+app/*.syso
+app/assets/
+*.exe

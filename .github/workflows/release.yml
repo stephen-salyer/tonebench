@@ -36,7 +36,7 @@ jobs:
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: dist
 
-      - name: Draft release
+      - name: Release files
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V="${GITHUB_REF_NAME#v}"
@@ -47,4 +47,10 @@ jobs:
           awk -v v="## $V" '$0==v{p=1;next} /^## /{p=0} p' ../CHANGELOG.md > notes.md
           { echo; echo '```'; cat SHA256SUMS.txt; echo '```'; } >> notes.md
           PRE=""; case "$V" in *-*) PRE=--prerelease;; esac
-          gh release create "$GITHUB_REF_NAME" --draft $PRE --title "Tonebench $V" --notes-file notes.md "Tonebench-$V.zip" SHA256SUMS.txt
+          FILES="Tonebench-$V.zip SHA256SUMS.txt"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then # made on GitHub's release page
+            gh release upload "$GITHUB_REF_NAME" $FILES
+            gh release edit "$GITHUB_REF_NAME" $PRE --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --draft $PRE --title "Tonebench $V" --notes-file notes.md $FILES
+          fi

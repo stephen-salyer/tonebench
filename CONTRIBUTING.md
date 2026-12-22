@@ -30,5 +30,6 @@ Please run `gofmt`, `go vet` and `go test` before a pull request, and add a test
 ## Releasing
 
 1. Change `app/VERSION` and add a section to `CHANGELOG.md`.
-2. Push a tag with the same version, for example `v2.0.0-beta.1`.
-3. The release workflow tests, builds and makes a **draft** release. Check it, then publish it.
+2. Push a tag with the same version, for example `v2.0.0-beta.1`. The release workflow tests, builds and makes a **draft** release. Check it, then publish it.
+
+You can also create the tag by publishing a release on GitHub's release page. The workflow then adds the files and checksums a few minutes later.

@@ -46,6 +46,7 @@ Check ($r.appVersion) "the button worked: $r"
 Check (Test-Path "$apo\EqualizerAPO.dll") 'Equalizer APO installed'
 Check (-not (Get-Process DeviceSelector, EqualizerAPO -ErrorAction Ignore)) 'no other windows left open'
 Check ($r.device.attached) 'turned on for the headphones'
+"stages used: $((Get-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$($r.device.id)\FxProperties" | ForEach-Object { $k = $_; $k.GetValueNames() | Where-Object { "$($k.GetValue($_))" -match 'EACD2258|EC1CC9CE' } }) -join ' ')"
 Check (-not $r.error) "no restart of Windows needed $($r.error)"
 Check (-not (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').DeviceTestPipeName) 'test switched off again'
 Check (-not $r.needsSetup -and $r.apo.link -eq 'ok') 'nothing left to set up'
@@ -74,4 +75,15 @@ Check (-not (Test-Path "$apo\EqualizerAPO.dll") -or (Get-ItemProperty 'HKLM:\SYS
 Check (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EqualizerAPO')) 'Equalizer APO no longer listed'
 $left = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' | ForEach-Object { Get-ItemProperty "$($_.PSPath)\FxProperties" -ErrorAction Ignore } | Out-String
 Check ($left -notmatch 'EACD2258|EC1CC9CE') 'headphones back to normal'
+$t = Get-Date
+do {
+  $svc = (Get-Service AudioSrv, AudioEndpointBuilder | ForEach-Object { "$($_.Name) $($_.Status)" }) -join ', '
+  $seen = python -c "import sounddevice as s; print(len(s.query_devices()))"
+  "after $([int]((Get-Date) - $t).TotalSeconds) s: $svc, $seen sound devices"
+  if ([int]$seen -gt 0) { break }
+  Start-Sleep 3
+} while (((Get-Date) - $t).TotalSeconds -lt 60)
+if ([int]$seen -eq 0) {
+  Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction Ignore | Select-Object -First 25 | Format-List TimeCreated, ProviderName, Message | Out-String -Width 200
+}
 Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'sound still plays'

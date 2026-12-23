@@ -587,8 +587,8 @@ function renderInstall(){
     ? `Tonebench uses the Equalizer APO you already have${S.device.attached?"":dev}. Your settings there are kept.`
     : `This also installs Equalizer APO, the free sound engine Tonebench runs on${dev}.`;
   $("inGo").textContent=S.install?"Install":"Set up";
-  $("inNote").textContent = a.found ? "Windows will ask for permission. Sound pauses for a second."
-    : "Downloads 12 MB from Equalizer APO's official page. Windows will ask for permission, and sound pauses for a second. You can uninstall everything in Windows Settings.";
+  $("inNote").textContent = a.found ? "Windows will ask for permission. Sound pauses for a few seconds."
+    : "Downloads 12 MB from Equalizer APO's official page. Windows will ask for permission, and sound pauses for a few seconds. You can uninstall everything in Windows Settings.";
   if(S.unsupported){ $("inGo").disabled=true; inError("Tonebench needs a PC with an Intel or AMD processor. This one has an ARM processor."); }
 }
 function inError(t){ $("inErr").textContent=t; $("inErr").hidden=!t; }

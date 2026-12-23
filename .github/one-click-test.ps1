@@ -10,6 +10,14 @@ function Check($ok, $what) {
   '--- log'; Get-Content "$data\tonebench.log" -ErrorAction Ignore
   '--- state'; try { Ask '/api/state' | Select-Object needsSetup, device, apo, error | ConvertTo-Json -Depth 4 } catch { "$_" }
   '--- device'; reg query "HKLM\SOFTWARE\EqualizerAPO" /s
+  $id = (Ask '/api/state').device.id
+  reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$id\FxProperties"
+  reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio"
+  '--- engine log'; Get-ChildItem "$env:windir\ServiceProfiles\LocalService\AppData\Local\Temp\*", "$env:windir\Temp\*" -Filter '*EqualizerAPO*' -ErrorAction Ignore | ForEach-Object { $_.FullName; Get-Content $_ -Tail 20 }
+  '--- loaded'; $j = Start-Job { Set-Location $using:PWD; python .github/tone.py 1000 }; Start-Sleep 3
+  Get-Process audiodg -ErrorAction Ignore | Format-Table Id, StartTime; tasklist /m EqualizerAPO.dll; tasklist /m TonebenchDynamics*; Receive-Job $j -Wait
+  '--- config'; Get-Content "$apo\config\config.txt", "$apo\config\Tonebench.txt"; icacls "$apo\config"
+  '--- events'; Get-WinEvent -LogName 'Microsoft-Windows-Audio/Operational', 'Microsoft-Windows-CodeIntegrity/Operational' -MaxEvents 25 -ErrorAction Ignore | Format-List TimeCreated, Id, Message | Out-String -Width 220
   throw "FAILED: $what"
 }
 function Ask($path, $body) {
@@ -18,7 +26,8 @@ function Ask($path, $body) {
 }
 function Sound($bands, $dyn) {
   $s = (Ask '/api/state').state.sound
-  $s.bands = @($bands); $s.autoPreamp = $false; $s.preamp = 0; $s.dyn.on = $dyn
+  $s.bands = @($bands); $s.autoPreamp = $false; $s.preamp = 0
+  $s.dyn.on = $dyn; $s.dyn.thr = -40; $s.dyn.ratio = 4; $s.dyn.makeup = 0
   Ask '/api/sound' (@{ sound = $s; enabled = $true; active = '' } | ConvertTo-Json -Depth 6) | Out-Null
   Start-Sleep 2
 }
@@ -50,7 +59,7 @@ Check ([Math]::Abs(($cut - $flat) + 12) -lt 1) "EQ lowers 1 kHz by 12 dB (measur
 Check ([Math]::Abs($bassCut - $bass) -lt 1) "and leaves 100 Hz alone (measured $([Math]::Round($bassCut - $bass, 1)))"
 Sound @() $true
 $comp = Level 1000
-Check ([Math]::Abs($comp - $flat) -gt 1) "compressor changes the level (measured $([Math]::Round($comp - $flat, 1)))"
+Check ([Math]::Abs(($comp - $flat) + 21) -lt 2) "compressor turns a loud tone down by 21 dB (measured $([Math]::Round($comp - $flat, 1)))"
 Ask '/api/preset/apply' '{"name":"Flat"}' | Out-Null; Start-Sleep 2
 Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'and Flat puts it back'
 

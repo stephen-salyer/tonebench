@@ -34,7 +34,9 @@ function Sound($bands, $dyn) {
 function Level($hz) { [double](python .github/tone.py $hz | Select-Object -Last 1) }
 
 Check (-not (Test-Path $apo)) 'Equalizer APO is not here yet'
-Start-Process "$PWD\dist\Tonebench.exe"; Start-Sleep 10
+Start-Process "$PWD\dist\Tonebench.exe"
+for ($i = 0; $i -lt 60 -and -not (Test-Path "$data\session"); $i++) { Start-Sleep 1 }
+Start-Sleep 3
 $st = Ask '/api/state'
 Check ($st.install -and -not $st.apo.found -and $st.device.id) "offers to install, for $($st.device.name)"
 Check (-not (Test-Path $app)) 'nothing installed before the button'

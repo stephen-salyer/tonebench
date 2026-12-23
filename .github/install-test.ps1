@@ -8,7 +8,17 @@ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $theirs = 'Preamp: -2 dB'
 
 function Check($ok, $what) { if ($ok) { "ok: $what" } else { Get-Content "$data\tonebench.log" -ErrorAction Ignore; throw "FAILED: $what" } }
-function Run($exe, $list) { Start-Process $exe -ArgumentList $list -Wait:$false; Start-Sleep 8 }
+# Starts the app and waits until a new copy is answering.
+function Run($exe, $list) {
+  $old = Get-Content "$data\session" -ErrorAction Ignore
+  Start-Process $exe -ArgumentList $list
+  for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep 1
+    $new = Get-Content "$data\session" -ErrorAction Ignore
+    if ($new -and $new -ne $old) { try { Ask '/api/state' | Out-Null; break } catch {} }
+  }
+  Start-Sleep 2
+}
 function Ask($path, $body) {
   $s = (Get-Content "$data\session") -split ' '
   Invoke-RestMethod "http://$($s[1])$path" -Method Post -Headers @{ 'X-Token' = $s[0] } -Body $body
@@ -32,7 +42,7 @@ Ask '/api/link' '{"keep":true}' | Out-Null
 $c = Get-Content "$apo\config\config.txt" -Raw
 Check ($c.Contains($theirs) -and $c.Contains('Include: Tonebench.txt')) 'runs after the existing settings'
 
-Run "$app\Tonebench.exe" '--background'
+Start-Process "$app\Tonebench.exe" -ArgumentList '--background'; Start-Sleep 8
 Check (@(Get-Process Tonebench).Count -eq 1) 'only one at a time'
 Run "$PWD\dist\Tonebench.exe" '--background', '--yes'
 Check (@(Get-Process Tonebench).Count -eq 1 -and (Ask '/api/state').apo.link -eq 'ok') 'updates a running copy'

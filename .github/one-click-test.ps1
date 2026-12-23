@@ -71,6 +71,7 @@ for ($i = 0; $i -lt 90 -and (Get-Process Tonebench -ErrorAction Ignore); $i++) {
 "uninstall took $i s"
 Start-Sleep 8
 Check (-not (Test-Path $app)) 'Tonebench removed'
+Check (-not (Get-Content "$data\state.json" -Raw | ConvertFrom-Json).ownEngine) 'forgot that Equalizer APO was its own'
 Check (-not (Test-Path "$apo\EqualizerAPO.dll") -or (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations) 'Equalizer APO removed'
 Check (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EqualizerAPO')) 'Equalizer APO no longer listed'
 $left = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' | ForEach-Object { Get-ItemProperty "$($_.PSPath)\FxProperties" -ErrorAction Ignore } | Out-String

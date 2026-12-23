@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -118,5 +119,24 @@ func TestStockConfigIsNotAskedAbout(t *testing.T) {
 	write(t, filepath.Join(d, "config.txt"), strings.Replace(stock, "63 0", "63 3", 1))
 	if checkLink(d) != linkTaken {
 		t.Fatal("a changed example is the user's")
+	}
+}
+
+func TestNothingWrittenBeforeInstall(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.txt")
+	if err := os.WriteFile(cfg, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{dataDir: t.TempDir(), install: true, apo: APOInfo{Found: true, Writable: true, ConfigDir: dir}}
+	a.state.Enabled = true
+	a.applyLocked()
+	if _, err := os.Stat(filepath.Join(dir, includeFile)); err == nil || checkLink(dir) == linkOK {
+		t.Fatal("changed Equalizer APO's config before Install was clicked")
+	}
+	a.install = false
+	a.applyLocked()
+	if checkLink(dir) != linkOK {
+		t.Fatal("not linked after installing")
 	}
 }

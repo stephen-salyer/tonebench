@@ -429,7 +429,7 @@ func (a *App) applyLocked() {
 	if a.onChange != nil {
 		go a.onChange()
 	}
-	if !a.apo.Found || !a.apo.Writable {
+	if a.install || !a.apo.Found || !a.apo.Writable { // nothing changes before Install is clicked
 		return
 	}
 	a.lastError = ""
@@ -488,7 +488,7 @@ func (a *App) setup() error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.busy, a.device = false, device
+	a.busy, a.device, a.lastPing = false, device, time.Now()
 	a.version++
 	if !had && a.apo.Found {
 		a.state.OwnEngine = true
@@ -511,7 +511,7 @@ func (a *App) setup() error {
 func (a *App) watchLink() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.apo.Found || !a.apo.Writable {
+	if a.install || !a.apo.Found || !a.apo.Writable {
 		return
 	}
 	now := checkLink(a.apo.ConfigDir)
@@ -1028,9 +1028,10 @@ func (a *App) routes(token string) http.Handler {
 		if err != nil {
 			a.lastError = "Couldn't change start with Windows: " + err.Error()
 		}
+		failed := a.lastError
 		a.install, a.state.Welcomed = false, true
-		a.version++
-		a.saveLocked()
+		a.applyLocked()
+		a.lastError = strings.TrimSpace(failed + " " + a.lastError)
 		a.mu.Unlock()
 		snapshot(w)
 	})
@@ -1254,7 +1255,9 @@ func main() {
 	runTray(a)
 	closeUI()
 	log.Println("quit")
-	if a.install && freshData { // closed without installing: leave nothing behind
+	// Closed without installing: leave nothing behind, except the note that
+	// Equalizer APO is ours if setup got that far.
+	if a.install && freshData && !a.state.OwnEngine {
 		log.SetOutput(io.Discard)
 		_ = os.RemoveAll(dataDir)
 	}
@@ -1263,15 +1266,18 @@ func main() {
 // quitIfClosed ends Tonebench when its window is closed before installing.
 func (a *App) quitIfClosed() {
 	time.Sleep(20 * time.Second) // the first start of the window can be slow
-	for {
+	for quiet := 0; ; {
 		time.Sleep(time.Second)
 		a.mu.Lock()
-		stop, idle := !a.install, time.Since(a.lastPing) > 6*time.Second && !a.busy
+		stop, idle := !a.install, time.Since(a.lastPing) > 5*time.Second && !a.busy
 		a.mu.Unlock()
 		if stop {
 			return
 		}
-		if idle {
+		if quiet++; !idle {
+			quiet = 0
+		}
+		if quiet > 5 { // several in a row, so waking from sleep doesn't count
 			requestQuit()
 			return
 		}

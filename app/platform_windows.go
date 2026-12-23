@@ -989,11 +989,18 @@ func uninstall(dataDir string, yes bool) {
 			}
 		}
 		_ = os.Remove(filepath.Join(info.ConfigDir, includeFile))
-		if _, err := os.Stat(pluginDir(info)); err == nil {
+		if _, err := os.Stat(pluginDir(info)); err == nil || st.OwnEngine {
 			time.Sleep(time.Second) // let the audio service let go of the compressor
 			if err := runElevated("--remove-setup", engine); err != nil {
 				keepPresets = true // and with them the note that Equalizer APO is ours
-				left += "\n\nThe compressor is still in " + pluginDir(info) + ", because removing it needs an admin."
+				if st.OwnEngine {
+					left += "\n\nEqualizer APO is still installed. You can remove it in Windows Settings > Apps."
+				} else {
+					left += "\n\nThe compressor is still in " + pluginDir(info) + ", because removing it needs an admin."
+				}
+			} else if st.OwnEngine { // if it comes back, someone else installed it
+				st.OwnEngine = false
+				_ = saveJSON(filepath.Join(dataDir, "state.json"), st)
 			}
 		}
 	}

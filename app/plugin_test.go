@@ -18,7 +18,7 @@ func TestPluginInstall(t *testing.T) {
 	// v1.0-1.2 layout: identical DLL under the old name -> kept, nothing rewritten
 	old := filepath.Join(pdir, "TonebenchDynamics.dll")
 	os.WriteFile(old, pluginDLL, 0644)
-	if err := runSetup(""); err != nil {
+	if err := runSetup("", ""); err != nil {
 		t.Fatal(err)
 	}
 	if installedPlugin(detectAPO()) != old {
@@ -26,7 +26,7 @@ func TestPluginInstall(t *testing.T) {
 	}
 	// older, different build -> new hashed file, old removed
 	os.WriteFile(old, []byte("old build"), 0644)
-	if err := runSetup(""); err != nil {
+	if err := runSetup("", ""); err != nil {
 		t.Fatal(err)
 	}
 	got := installedPlugin(detectAPO())

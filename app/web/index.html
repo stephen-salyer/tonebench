@@ -132,16 +132,21 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 .addrow{display:flex;gap:8px;align-items:center}
 .addrow input{height:44px;border-radius:14px}
 .note{font-size:13.5px;margin:8px 0 0}
+.dlg .note{margin:14px 0 0}
 .share-opts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .share-opt{text-align:left;border:1px solid var(--edge);background:none;border-radius:18px;padding:14px 16px}
 .share-opt:hover{background:var(--raised)}
 .drop,.gone{position:fixed;inset:0;background:var(--deep);display:grid;place-items:center;place-content:center;gap:18px;font-size:27px;z-index:10;text-align:center}
+.btn.big{width:100%;height:56px;border-radius:28px;font-size:18px}
+.btn.big.busy{opacity:1;background:var(--raised);border-color:var(--edge);color:var(--ink);background-image:linear-gradient(90deg,transparent,var(--edge),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:sweep 1.4s linear infinite}
+@keyframes sweep{from{background-position:-70% 0}to{background-position:170% 0}}
+.inErr{background:#5b1f14;color:#ffe3dc!important;border-radius:14px;padding:12px 16px}
 .toast{position:fixed;left:50%;bottom:64px;transform:translate(-50%,16px);background:var(--ink);color:var(--deep);font-weight:500;padding:10px 20px;border-radius:22px;opacity:0;transition:.2s;pointer-events:none}
 .toast.show{opacity:1;transform:translateX(-50%)}
 
 @media (max-width:1060px){main{grid-template-columns:200px minmax(0,1fr) 226px;padding:0 20px 0 10px}header,footer{padding-left:22px;padding-right:22px}}
 @media (max-width:760px){body{overflow:auto}main{display:block;flex:none}#presets{flex-direction:row;overflow-x:auto}.pr.first{margin:0}#stage{height:88vw;max-height:642px}.side{max-height:none;margin-top:20px}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 .colors{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border:0;margin:10px 0 14px;padding:0}
 .colors legend{font-weight:500;padding:0;margin-bottom:10px}
 .colors label{background:var(--body);color:var(--ink);border:1px solid var(--edge);border-radius:18px;padding:14px 10px 12px;text-align:center;cursor:pointer;font-weight:500}
@@ -166,8 +171,9 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <p><b>Equalizer APO already has other settings.</b> They may be yours or another app's, such as Peace. Using only Tonebench keeps a backup of them.</p>
   <button id="linkKeep" class="alt">Keep both</button><button id="linkOnly">Use only Tonebench</button>
 </div>
-<div class="banner err" id="apoBanner" hidden>
-  <p><b>Equalizer APO isn't installed.</b> Install it from equalizerapo.com, select your headphones or speakers in its Device Selector, restart Windows, then open Tonebench again.</p>
+<div class="banner" id="deviceBanner" hidden>
+  <p>Sound is playing through <b id="deviceName"></b>, where Tonebench isn't on yet.</p>
+  <button id="deviceSkip" class="alt">Not now</button><button id="deviceOn">Turn on</button>
 </div>
 <div class="banner err" id="errBanner" hidden><p id="errText"></p></div>
 
@@ -228,13 +234,16 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <span id="ver"></span>
 </footer>
 
-<dialog id="welcomeDlg"><div class="dlg">
-  <h3>Welcome to Tonebench</h3>
-  <p>Pick a preset or shape your own sound on the dial. Two choices first. You can change them later in Settings and Apps.</p>
-  <div class="switchrow"><div><b>Start with Windows</b><small>Your hotkeys and app switching work as soon as you sign in.</small></div><input type="checkbox" class="tog" id="wAuto" aria-label="Start with Windows"></div>
-  <div class="switchrow"><div><b>Switch presets by app</b><small>For example, the Overwatch preset turns on when Overwatch is in front.</small></div><input type="checkbox" class="tog" id="wSwitch" checked aria-label="Switch presets by app"></div>
-  <p class="note">Everything stays on this PC. Tonebench doesn't collect or send any data.</p>
-  <div class="actions"><button class="btn main" id="welcomeDone">Get started</button></div>
+<dialog id="installDlg"><div class="dlg">
+  <h3 id="inTitle">Install Tonebench</h3>
+  <p id="inText"></p>
+  <div id="inChoices">
+    <div class="switchrow"><div><b>Start with Windows</b><small>Your hotkeys and app switching work as soon as you sign in.</small></div><input type="checkbox" class="tog" id="wAuto" aria-label="Start with Windows"></div>
+    <div class="switchrow"><div><b>Switch presets by app</b><small>For example, the Overwatch preset turns on when Overwatch is in front.</small></div><input type="checkbox" class="tog" id="wSwitch" checked aria-label="Switch presets by app"></div>
+  </div>
+  <p class="inErr" id="inErr" role="alert" hidden></p>
+  <div class="actions"><button class="btn main big" id="inGo">Install</button></div>
+  <p class="note" id="inNote"></p>
 </div></dialog>
 
 <dialog id="levelsDlg"><div class="dlg">
@@ -571,8 +580,33 @@ function setTheme(t){
   } }
 
 // ---------- first run / other settings in Equalizer APO ----------
-$("welcomeDlg").oncancel=e=>e.preventDefault();
-$("welcomeDone").onclick=async()=>{ const snap=await api("/api/welcome",{autostart:$("wAuto").checked,autoSwitch:$("wSwitch").checked}); $("welcomeDlg").close(); adopt(snap); };
+function renderInstall(){
+  const a=S.apo, dev=S.device.name?` and turns it on for <b>${esc(S.device.name)}</b>`:"";
+  $("inTitle").textContent=S.install?"Install Tonebench":"Set up Tonebench";
+  $("inText").innerHTML = a.found
+    ? `Tonebench uses the Equalizer APO you already have${S.device.attached?"":dev}. Your settings there are kept.`
+    : `This also installs Equalizer APO, the free sound engine Tonebench runs on${dev}.`;
+  $("inGo").textContent=S.install?"Install":"Set up";
+  $("inNote").textContent = a.found ? "Windows will ask for permission. Sound pauses for a second."
+    : "Downloads 12 MB from Equalizer APO's official page. Windows will ask for permission, and sound pauses for a second. You can uninstall everything in Windows Settings.";
+  if(S.unsupported){ $("inGo").disabled=true; inError("Tonebench needs a PC with an Intel or AMD processor. This one has an ARM processor."); }
+}
+function inError(t){ $("inErr").textContent=t; $("inErr").hidden=!t; }
+$("installDlg").oncancel=e=>e.preventDefault();
+$("inGo").onclick=async()=>{
+  const b=$("inGo"), was=b.textContent; b.disabled=true; b.classList.add("busy"); b.textContent="Setting up your sound…"; $("inChoices").inert=true; inError("");
+  try{ const snap=await api("/api/install",{autostart:$("wAuto").checked,autoSwitch:$("wSwitch").checked}); $("installDlg").close(); adopt(snap); toast("You're all set"); }
+  catch(e){ inError(e.message.trim()||"Setup didn't finish."); b.textContent="Try again"; try{ S=await api("/api/state"); version=S.version; }catch(_){} }
+  finally{ b.disabled=false; b.classList.remove("busy"); $("inChoices").inert=false; if(!$("installDlg").open) b.textContent=was; }
+};
+async function runSetup(btn,label,done){
+  btn.disabled=true; const was=btn.textContent; btn.textContent=label;
+  try{ adopt(await api("/api/setup",{})); toast(done); }catch(e){ alert(e.message.trim()); }
+  finally{ btn.disabled=false; btn.textContent=was; }
+}
+$("setupBtn").onclick=()=>runSetup($("setupBtn"),"Waiting for Windows…","Setup complete");
+$("deviceOn").onclick=()=>{ const n=S.device.name; runSetup($("deviceOn"),"Waiting for Windows…","On for "+n); };
+$("deviceSkip").onclick=async()=>adopt(await api("/api/device/skip",{}));
 $("linkKeep").onclick=async()=>{ adopt(await api("/api/link",{keep:true})); toast("Tonebench now runs after your other settings"); };
 $("linkOnly").onclick=async()=>{ adopt(await api("/api/link",{keep:false})); toast("Using only Tonebench"); };
 
@@ -587,18 +621,19 @@ function renderAbout(){
 function lost(){ $("stText").textContent="Lost connection to Tonebench"; $("stText").className="bad"; }
 function renderStatus(){
   const a=S.apo;
-  $("apoBanner").hidden=a.found;
-  const taken=a.found&&a.writable&&!S.needsSetup&&enabled&&a.link==="taken";
-  $("setupBanner").hidden=!S.needsSetup;
+  const first=S.install||!a.found||!S.state.welcomed;
+  const taken=!first&&a.found&&a.writable&&!S.needsSetup&&enabled&&a.link==="taken";
+  $("setupBanner").hidden=first||!S.needsSetup;
   $("setupText").innerHTML = a.writable
     ? "<b>Run setup again.</b> This version updates the compressor and tightens who can change Equalizer APO's settings. Windows will ask you to approve this."
     : "<b>One-time setup.</b> Tonebench needs permission to change Equalizer APO's settings and to install its compressor. Windows will ask you to approve this once.";
   $("linkBanner").hidden=!taken;
-  if(!S.state.welcomed && !$("welcomeDlg").open) $("welcomeDlg").showModal();
+  $("deviceBanner").hidden=first||S.needsSetup||taken||!S.askDevice; $("deviceName").textContent=S.device.name;
+  if(first && !$("installDlg").open){ renderInstall(); $("installDlg").showModal(); $("inGo").focus(); }
   $("errBanner").hidden=!S.error; $("errText").textContent=S.error||"";
-  const ok=a.found&&a.writable&&!taken;
+  const ok=!first&&a.writable&&!taken;
   $("stText").className=ok?"":"bad";
-  $("stText").textContent = !a.found?"Equalizer APO not found":!a.writable||(S.needsSetup&&enabled&&a.link!=="ok")?"Waiting for setup":taken?"Not in use yet":enabled?"Live in Equalizer APO":"Bypassed in Equalizer APO";
+  $("stText").textContent = first?"Not set up yet":!a.writable||(S.needsSetup&&enabled&&a.link!=="ok")?"Waiting for setup":taken?"Not in use yet":enabled?"Live in Equalizer APO":"Bypassed in Equalizer APO";
   $("ver").textContent=S.appVersion;
   renderAbout();
 }
@@ -760,8 +795,6 @@ $("configBtn").onclick=async ()=>{ await flush(); S=await api("/api/state"); ver
 $("cfgDone").onclick=()=>$("cfgDlg").close();
 $("restoreBtn").onclick=async ()=>{ if(!confirm("Take Tonebench out of Equalizer APO and put back the settings you had before? Tonebench will switch off.")) return; adopt(await api("/api/restore",{})); $("cfgDlg").close(); toast("Original config restored"); };
 $("devicesBtn").onclick=async ()=>{ const r=await api("/api/devices",{}); toast(r.error||"Opening Equalizer APO Device Selector"); };
-$("setupBtn").onclick=async ()=>{ $("setupBtn").disabled=true; $("setupBtn").textContent="Waiting for Windows…";
-  try{ adopt(await api("/api/setup",{})); if(S.apo.writable) toast("Setup complete"); } finally { $("setupBtn").disabled=false; $("setupBtn").textContent="Run setup"; } };
 
 
 (async ()=>{

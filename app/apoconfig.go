@@ -56,6 +56,10 @@ func readUserConfig(dir string) (rest string, linked bool, err error) {
 	return linkRe.ReplaceAllString(s, ""), linkRe.MatchString(s), nil
 }
 
+// Equalizer APO comes with this example. Nobody chose it, so it needn't be asked
+// about, but it is still backed up.
+var stockConfig = regexp.MustCompile(`^Preamp: -6 dB\s+Include: example\.txt\s+GraphicEQ:( \d+ 0;?)+$`)
+
 func hasSettings(s string) bool {
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
@@ -70,6 +74,8 @@ func checkLink(dir string) linkState {
 	switch {
 	case linked:
 		return linkOK
+	case err == nil && stockConfig.MatchString(strings.TrimSpace(rest)):
+		return linkFree
 	case err != nil || hasSettings(rest):
 		return linkTaken
 	}

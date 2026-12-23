@@ -1,0 +1,64 @@
+# Clicks the Install button (through the same request the window sends) on a PC
+# without Equalizer APO, then checks with real sound that the EQ is running.
+$ErrorActionPreference = 'Stop'
+$apo = "$env:ProgramFiles\EqualizerAPO"
+$app = "$env:LOCALAPPDATA\Programs\Tonebench"
+$data = "$env:APPDATA\Tonebench"
+
+function Check($ok, $what) {
+  if ($ok) { "ok: $what"; return }
+  '--- log'; Get-Content "$data\tonebench.log" -ErrorAction Ignore
+  '--- state'; try { Ask '/api/state' | Select-Object needsSetup, device, apo, error | ConvertTo-Json -Depth 4 } catch { "$_" }
+  '--- device'; reg query "HKLM\SOFTWARE\EqualizerAPO" /s
+  throw "FAILED: $what"
+}
+function Ask($path, $body) {
+  $s = (Get-Content "$data\session") -split ' '
+  Invoke-RestMethod "http://$($s[1])$path" -Method Post -Headers @{ 'X-Token' = $s[0] } -Body $body -SkipHttpErrorCheck -TimeoutSec 400
+}
+function Sound($bands, $dyn) {
+  $s = (Ask '/api/state').state.sound
+  $s.bands = @($bands); $s.autoPreamp = $false; $s.preamp = 0; $s.dyn.on = $dyn
+  Ask '/api/sound' (@{ sound = $s; enabled = $true; active = '' } | ConvertTo-Json -Depth 6) | Out-Null
+  Start-Sleep 2
+}
+function Level($hz) { [double](python .github/tone.py $hz | Select-Object -Last 1) }
+
+Check (-not (Test-Path $apo)) 'Equalizer APO is not here yet'
+Start-Process "$PWD\dist\Tonebench.exe"; Start-Sleep 10
+$st = Ask '/api/state'
+Check ($st.install -and -not $st.apo.found -and $st.device.id) "offers to install, for $($st.device.name)"
+Check (-not (Test-Path $app)) 'nothing installed before the button'
+
+$t = Get-Date
+$r = Ask '/api/install' '{"autostart":true,"autoSwitch":false}'
+"install took $([int]((Get-Date) - $t).TotalSeconds) s"
+Check ($r.appVersion) "the button worked: $r"
+Check (Test-Path "$apo\EqualizerAPO.dll") 'Equalizer APO installed'
+Check (-not (Get-Process DeviceSelector, EqualizerAPO -ErrorAction Ignore)) 'no other windows left open'
+Check ($r.device.attached) 'turned on for the headphones'
+Check (-not $r.needsSetup -and $r.apo.link -eq 'ok') 'nothing left to set up'
+Check ($r.autostart -and (Test-Path "$app\Tonebench.exe")) 'Tonebench installed, starts with Windows as chosen'
+Check (-not (Get-ChildItem $env:ProgramFiles -Filter 'TonebenchSetup-*')) 'download cleaned up'
+
+Sound @() $false
+$flat = Level 1000; $bass = Level 100
+Check ($flat -gt -60) "sound is playing ($flat dB)"
+Sound @(@{ on = $true; type = 'PK'; freq = 1000; gain = -12; q = 1 }) $false
+$cut = Level 1000; $bassCut = Level 100
+Check ([Math]::Abs(($cut - $flat) + 12) -lt 1) "EQ lowers 1 kHz by 12 dB (measured $([Math]::Round($cut - $flat, 1)))"
+Check ([Math]::Abs($bassCut - $bass) -lt 1) "and leaves 100 Hz alone (measured $([Math]::Round($bassCut - $bass, 1)))"
+Sound @() $true
+$comp = Level 1000
+Check ([Math]::Abs($comp - $flat) -gt 1) "compressor changes the level (measured $([Math]::Round($comp - $flat, 1)))"
+Ask '/api/preset/apply' '{"name":"Flat"}' | Out-Null; Start-Sleep 2
+Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'and Flat puts it back'
+
+Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes' -Wait
+Start-Sleep 8
+Check (-not (Test-Path $app)) 'Tonebench removed'
+Check (-not (Test-Path "$apo\EqualizerAPO.dll") -or (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations) 'Equalizer APO removed'
+Check (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\EqualizerAPO')) 'Equalizer APO no longer listed'
+$left = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' | ForEach-Object { Get-ItemProperty "$($_.PSPath)\FxProperties" -ErrorAction Ignore } | Out-String
+Check ($left -notmatch 'EACD2258|EC1CC9CE') 'headphones back to normal'
+Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'sound still plays'

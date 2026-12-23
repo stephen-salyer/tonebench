@@ -1,7 +1,6 @@
 name: Test
 on:
-  push: { branches: [main] }
-  pull_request:
+  push: { branches: ["**"] }
   schedule: [{ cron: "17 6 * * 1" }] # weekly, to catch security problems in Go itself
 permissions: { contents: read }
 jobs:
@@ -47,3 +46,21 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.os == 'windows-latest'
         with: { name: Tonebench-test-build, path: dist/Tonebench.exe, retention-days: 14 }
+  # The Install button on a clean PC: real Equalizer APO, real sound.
+  one-click:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, windows-2022] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, check-latest: true, cache: false }
+      - run: ./build.sh
+        shell: bash
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - run: python -m pip install --quiet numpy sounddevice
+      - name: Install, listen, uninstall
+        shell: pwsh
+        run: ./.github/one-click-test.ps1

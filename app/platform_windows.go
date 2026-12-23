@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -127,8 +128,34 @@ func regSet(subkey, value string, v any) error {
 	return nil
 }
 
+func installedExe() string { return filepath.Join(installDir(), "Tonebench.exe") }
+
+// notInstalled: started from a download, with no installed copy to update.
+func notInstalled() bool {
+	_, err := os.Stat(installedExe())
+	return os.Getenv("LOCALAPPDATA") != "" && err != nil
+}
+
+// installSelf copies this exe to the user's programs folder and lists it in the
+// Start menu and Windows Settings. The running copy carries on until it is closed.
+func installSelf() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(installDir(), 0755); err != nil {
+		return err
+	}
+	if err := copyFile(exe, installedExe()); err != nil {
+		return err
+	}
+	createShortcut(installedExe())
+	refreshInstallInfo()
+	return nil
+}
+
 func autostartCommand() string {
-	exe, _ := os.Executable()
+	exe := installedExe()
 	return `"` + exe + `" --background`
 }
 
@@ -199,11 +226,12 @@ func icacls(args ...string) error {
 }
 
 // grantConfigWrite lets one user change Equalizer APO's config without admin.
-// Versions before 2.0 gave that to every user; they go back to reading.
+// Other users go back to reading.
 func grantConfigWrite(dir, sid string) error {
 	if !sidRe.MatchString(sid) {
 		return errors.New("no valid user to give access to")
 	}
+	// Equalizer APO's installer lets every user write here. Uninstalling puts that back.
 	if err := icacls(dir, "/grant:r", "*"+usersSID+":(OI)(CI)RX"); err != nil {
 		return err
 	}
@@ -214,7 +242,10 @@ func revokeConfigWrite(dir, sid string) error {
 	if !sidRe.MatchString(sid) {
 		return errors.New("no valid user")
 	}
-	return icacls(dir, "/remove:g", "*"+sid)
+	if err := icacls(dir, "/remove:g", "*"+sid); err != nil {
+		return err
+	}
+	return icacls(dir, "/grant:r", "*"+usersSID+":(OI)(CI)F") // Equalizer APO's own default
 }
 
 // lockPluginDir removes write access that versions 1.0 and 1.1 gave to all users.
@@ -230,11 +261,11 @@ func removeOrDefer(path string) {
 	}
 }
 
-func runSetupElevated() error { return runElevated("--setup") }
+func runSetupElevated(device string) error { return runElevated("--setup", device) }
 
 // runElevated runs this exe again through a Windows admin prompt and waits. The
 // current user's SID goes along, because the admin who approves may be someone else.
-func runElevated(mode string) error {
+func runElevated(mode, extra string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -243,14 +274,14 @@ func runElevated(mode string) error {
 	if err != nil {
 		return err
 	}
-	ps := `$p = Start-Process -FilePath $env:TB_EXE -ArgumentList $env:TB_MODE,$env:TB_SID -Verb RunAs -Wait -PassThru; exit $p.ExitCode`
+	ps := `$p = Start-Process -FilePath $env:TB_EXE -ArgumentList $env:TB_ARGS -Verb RunAs -Wait -PassThru; exit $p.ExitCode`
 	cmd := hidden(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps))
-	cmd.Env = append(os.Environ(), "TB_EXE="+exe, "TB_MODE="+mode, "TB_SID="+sid)
+	cmd.Env = append(os.Environ(), "TB_EXE="+exe, "TB_ARGS="+strings.TrimSpace(mode+" "+sid+" "+extra))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return errors.New("the admin prompt was cancelled or the change failed")
+			return setupError(ee.ExitCode())
 		}
 		return fmt.Errorf("%v %s", err, out)
 	}
@@ -859,7 +890,7 @@ func createShortcut(target string) {
 // selfInstall: when started from anywhere other than the install folder, close any
 // running copy, install this exe, and start the installed one. Returns true if it
 // handed off (caller should exit).
-func selfInstall(dataDir string, background, yes bool) bool {
+func selfInstall(dataDir string, background bool) bool {
 	if os.Getenv("LOCALAPPDATA") == "" {
 		return false
 	}
@@ -870,11 +901,6 @@ func selfInstall(dataDir string, background, yes bool) bool {
 	target := filepath.Join(installDir(), "Tonebench.exe")
 	if strings.EqualFold(filepath.Clean(exe), filepath.Clean(target)) {
 		return false
-	}
-	if _, err := os.Stat(target); err != nil && !yes &&
-		!askYesNo("Install Tonebench "+appVersion+"?\n\nIt goes in your own user folder:\n"+installDir()+
-			"\n\nYou can remove it any time in Windows Settings > Apps.") {
-		return true
 	}
 	stopRunning(dataDir)
 	if err := os.MkdirAll(installDir(), 0755); err != nil {
@@ -911,8 +937,8 @@ func refreshInstallInfo() {
 	if v := regString(hkeyCurrentUser, runKey, appName); v != "" && !strings.EqualFold(v, autostartCommand()) {
 		_ = setAutostart(true)
 	}
-	exe, err := os.Executable()
-	if err != nil || !strings.EqualFold(filepath.Dir(exe), installDir()) {
+	exe := installedExe()
+	if notInstalled() {
 		return
 	}
 	for name, v := range map[string]any{
@@ -928,7 +954,16 @@ func refreshInstallInfo() {
 
 // uninstall puts Equalizer APO back, then removes everything Tonebench added.
 func uninstall(dataDir string, yes bool) {
-	if !yes && !askYesNo("Uninstall Tonebench?\n\nEqualizer APO stays installed and goes back to the settings it had before.") {
+	var st State
+	if b, err := os.ReadFile(filepath.Join(dataDir, "state.json")); err == nil {
+		_ = json.Unmarshal(b, &st)
+	}
+	engine := ""
+	what := "Equalizer APO stays installed and goes back to the settings it had before."
+	if st.OwnEngine {
+		engine, what = "engine", "This also removes Equalizer APO, which Tonebench installed. Your sound goes back to how it was and pauses for a moment."
+	}
+	if !yes && !askYesNo("Uninstall Tonebench?\n\n"+what) {
 		return
 	}
 	keepPresets := yes || askYesNo("Keep your presets and settings, in case you install Tonebench again?")
@@ -943,7 +978,8 @@ func uninstall(dataDir string, yes bool) {
 		_ = os.Remove(filepath.Join(info.ConfigDir, includeFile))
 		if _, err := os.Stat(pluginDir(info)); err == nil {
 			time.Sleep(time.Second) // let the audio service let go of the compressor
-			if err := runElevated("--remove-setup"); err != nil {
+			if err := runElevated("--remove-setup", engine); err != nil {
+				keepPresets = true // and with them the note that Equalizer APO is ours
 				left += "\n\nThe compressor is still in " + pluginDir(info) + ", because removing it needs an admin."
 			}
 		}

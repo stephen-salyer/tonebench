@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"math"
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,8 +102,10 @@ type State struct {
 	Fallback    string   `json:"fallback"` // preset when no rule matches; "" = leave as is
 	Theme       string   `json:"theme"`    // color choice: forest (also ""), midnight, ember
 	Initialized bool     `json:"initialized"`
-	Welcomed    bool     `json:"welcomed"` // first-run questions answered
-	SetupRev    int      `json:"setupRev"` // last admin setup that finished
+	Welcomed    bool     `json:"welcomed"`    // first-run questions answered
+	SetupRev    int      `json:"setupRev"`    // last admin setup that finished
+	OwnEngine   bool     `json:"ownEngine"`   // Tonebench installed Equalizer APO
+	SkipDevices []string `json:"skipDevices"` // devices the user said "not now" to
 	Schema      int      `json:"schema"`
 }
 
@@ -120,6 +124,9 @@ type App struct {
 	version   int64 // bumps on every change, UI polls it
 	dataDir   string
 	apo       APOInfo
+	device    Device
+	install   bool // running from a download, not installed yet
+	busy      bool // setup is running
 	lastPing  time.Time
 	window    string // id of the one page allowed to be open; the newest wins
 	lastError string // last action that failed
@@ -445,6 +452,61 @@ func (a *App) linkLocked(keep bool) {
 	a.apo.Link = checkLink(a.apo.ConfigDir)
 }
 
+// watchDevice notices when sound moves to another device, or when a driver or
+// Windows update has taken Equalizer APO off the current one.
+func (a *App) watchDevice() {
+	d := currentDevice()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if d != a.device && !a.busy {
+		log.Printf("playing through %q, attached: %v", d.Name, d.Attached)
+		a.device = d
+		a.version++
+	}
+}
+
+func (a *App) needsSetupLocked() bool {
+	return !a.apo.Found || !a.apo.Writable || !a.apo.PluginOK || a.apo.PluginOpen || a.state.SetupRev < setupRev
+}
+
+// setup runs the admin step: everything that is still missing, in one go.
+func (a *App) setup() error {
+	a.mu.Lock()
+	if a.busy {
+		a.mu.Unlock()
+		return errors.New("Setup is already running.")
+	}
+	a.busy = true
+	had := a.apo.Found
+	a.mu.Unlock()
+
+	device := currentDevice()
+	err := runSetupElevated(device.ID)
+	a.refreshAPO()
+	device = currentDevice()
+	log.Printf("setup: %v, playing through %q, attached: %v", err, device.Name, device.Attached)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.busy, a.device = false, device
+	a.version++
+	if !had && a.apo.Found {
+		a.state.OwnEngine = true
+	}
+	restart := err == needsRestart
+	if err != nil && !restart {
+		a.saveLocked()
+		return err
+	}
+	a.state.SetupRev = setupRev
+	a.state.Enabled = true
+	a.applyLocked()
+	if restart {
+		a.notice = "Restart Windows once to finish setting up."
+	}
+	return nil
+}
+
 // watchLink notices when another program takes over Equalizer APO's config.
 func (a *App) watchLink() {
 	a.mu.Lock()
@@ -453,7 +515,7 @@ func (a *App) watchLink() {
 		return
 	}
 	now := checkLink(a.apo.ConfigDir)
-	if now == a.apo.Link {
+	if now == a.apo.Link || a.busy {
 		return
 	}
 	log.Printf("Equalizer APO config: %s -> %s", a.apo.Link, now)
@@ -606,6 +668,7 @@ func (a *App) runAutoSwitch() {
 		a.autoSwitchTick(foregroundApp())
 		if i%5 == 0 {
 			a.watchLink()
+			a.watchDevice()
 		}
 	}
 }
@@ -645,10 +708,15 @@ func dirWritable(dir string) bool {
 
 // runSetup is executed in the elevated helper process.
 // sid is the Windows user who asked for it, and the only one who gets write access.
-func runSetup(sid string) error {
+// device is the playback device to turn Tonebench on for, if any.
+func runSetup(sid, device string) error {
+	changed := false
 	info := detectAPO()
 	if !info.Found {
-		return errors.New("Equalizer APO not found")
+		if err := installEngine(); err != nil {
+			return err
+		}
+		info, changed = detectAPO(), true
 	}
 	if err := grantConfigWrite(info.ConfigDir, sid); err != nil {
 		return fmt.Errorf("granting access to %s: %w", info.ConfigDir, err)
@@ -678,11 +746,21 @@ func runSetup(sid string) error {
 			}
 		}
 	}
+	if device != "" && !deviceAttached(device) {
+		if err := attachDevice(device, info.InstallDir); err != nil {
+			log.Println("attach:", err)
+			return errDevice
+		}
+		changed = true
+	}
+	if changed && restartAudio() != nil {
+		return needsRestart
+	}
 	return nil
 }
 
 // removeSetup undoes runSetup. It runs in the elevated helper during uninstall.
-func removeSetup(sid string) error {
+func removeSetup(sid string, engineToo bool) error {
 	info := detectAPO()
 	if !info.Found {
 		return nil
@@ -693,6 +771,9 @@ func removeSetup(sid string) error {
 		removeOrDefer(filepath.Join(dir, e.Name()))
 	}
 	removeOrDefer(dir)
+	if engineToo {
+		return removeEngine()
+	}
 	return revokeConfigWrite(info.ConfigDir, sid)
 }
 
@@ -740,7 +821,8 @@ func (a *App) routes(token string) http.Handler {
 			"version": a.version, "state": a.state, "presets": presets, "apo": a.apo,
 			"effectivePreamp": pre, "error": strings.TrimSpace(a.lastError + " " + a.saveError + " " + a.notice), "appVersion": appVersion,
 			"config":     buildConfig(a.state, a.apo),
-			"needsSetup": a.apo.Found && (!a.apo.Writable || !a.apo.PluginOK || a.apo.PluginOpen || a.state.SetupRev < setupRev),
+			"needsSetup": a.needsSetupLocked(), "install": a.install, "unsupported": unsupportedPC(),
+			"device": a.device, "askDevice": a.device.ID != "" && !a.device.Attached && !slices.Contains(a.state.SkipDevices, a.device.ID),
 			"autoReason": a.autoReason, "autostart": autostartEnabled(),
 		})
 	}
@@ -918,16 +1000,49 @@ func (a *App) routes(token string) http.Handler {
 		snapshot(w)
 	})
 	api("/api/setup", func(w http.ResponseWriter, r *http.Request) {
-		err := runSetupElevated()
-		a.refreshAPO()
+		if err := a.setup(); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		snapshot(w)
+	})
+	// The one Install button: Equalizer APO, the device, and Tonebench itself.
+	api("/api/install", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Autostart, AutoSwitch bool }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		a.mu.Lock()
+		need, copyNeeded := a.needsSetupLocked() || !a.device.Attached && a.device.ID != "", a.install
+		a.mu.Unlock()
+		if need {
+			if err := a.setup(); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+		}
+		if copyNeeded {
+			if err := installSelf(); err != nil {
+				log.Println("install:", err)
+				http.Error(w, "Couldn't copy Tonebench to your user folder: "+err.Error(), 500)
+				return
+			}
+		}
+		err := setAutostart(body.Autostart)
+		a.setAutoSwitch(body.AutoSwitch)
 		a.mu.Lock()
 		if err != nil {
-			a.lastError = "Setup didn't finish: " + err.Error()
-			a.version++
-		} else {
-			a.state.SetupRev = setupRev
-			a.applyLocked()
+			a.lastError = "Couldn't change start with Windows: " + err.Error()
 		}
+		a.install, a.state.Welcomed = false, true
+		a.version++
+		a.saveLocked()
+		a.mu.Unlock()
+		snapshot(w)
+	})
+	api("/api/device/skip", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		a.state.SkipDevices = append(a.state.SkipDevices, a.device.ID)
+		a.version++
+		a.saveLocked()
 		a.mu.Unlock()
 		snapshot(w)
 	})
@@ -961,21 +1076,6 @@ func (a *App) routes(token string) http.Handler {
 		a.mu.Lock()
 		a.linkLocked(body.Keep)
 		a.version++
-		a.mu.Unlock()
-		snapshot(w)
-	})
-	api("/api/welcome", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Autostart, AutoSwitch bool }
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		err := setAutostart(body.Autostart)
-		a.setAutoSwitch(body.AutoSwitch)
-		a.mu.Lock()
-		if err != nil {
-			a.lastError = "Couldn't change start with Windows: " + err.Error()
-		}
-		a.state.Welcomed = true
-		a.version++
-		a.saveLocked()
 		a.mu.Unlock()
 		snapshot(w)
 	})
@@ -1057,7 +1157,7 @@ func (a *App) routes(token string) http.Handler {
 }
 
 func main() {
-	mode, sid, yes := "", "", false
+	mode, rest, yes := "", []string{}, false
 	for _, arg := range os.Args[1:] {
 		switch {
 		case arg == "--yes": // no questions, for scripted installs
@@ -1065,31 +1165,34 @@ func main() {
 		case strings.HasPrefix(arg, "--"):
 			mode = arg
 		default:
-			sid = arg
+			rest = append(rest, arg)
 		}
 	}
-	switch mode {
+	arg := func(i int) string {
+		if i < len(rest) {
+			return rest[i]
+		}
+		return ""
+	}
+	switch mode { // the admin helper: see runElevated
 	case "--setup":
-		if err := runSetup(sid); err != nil {
-			showError("Tonebench setup failed:\n\n" + err.Error())
-			os.Exit(1)
-		}
-		return
+		os.Exit(exitCode(runSetup(arg(0), arg(1))))
 	case "--remove-setup":
-		if err := removeSetup(sid); err != nil {
-			os.Exit(1)
-		}
-		return
+		os.Exit(exitCode(removeSetup(arg(0), arg(1) == "engine")))
 	}
 	dataDir := userDataDir()
+	_, err := os.Stat(dataDir)
+	freshData := os.IsNotExist(err)
 	_ = os.MkdirAll(dataDir, 0755)
 	if mode == "--uninstall" {
 		uninstall(dataDir, yes)
 		return
 	}
 	background := mode == "--background"
-	// Started from a download/unzip folder: install (or update) and hand off.
-	if handedOff := selfInstall(dataDir, background, yes); handedOff {
+	// Started from a download: update the installed copy and hand over to it. If
+	// there is none, run from here and let the window offer to install.
+	installing := notInstalled() && !yes
+	if !installing && selfInstall(dataDir, background) {
 		return
 	}
 
@@ -1127,9 +1230,10 @@ func main() {
 		log.Println("session:", err)
 	}
 
-	a := &App{dataDir: dataDir, lastPing: time.Now()}
+	a := &App{dataDir: dataDir, lastPing: time.Now(), install: installing}
 	a.load()
 	a.refreshAPO()
+	a.device = currentDevice()
 	a.mu.Lock()
 	a.applyLocked()
 	a.mu.Unlock()
@@ -1144,11 +1248,36 @@ func main() {
 	if os.Getenv("TONEBENCH_NO_WINDOW") != "" {
 		select {}
 	}
-	if !background {
+	if !background || installing {
 		go showUI()
+	}
+	if installing {
+		go a.quitIfClosed()
 	}
 	// Tray icon + hotkeys; returns when the user picks Quit.
 	runTray(a)
 	closeUI()
 	log.Println("quit")
+	if a.install && freshData { // closed without installing: leave nothing behind
+		log.SetOutput(io.Discard)
+		_ = os.RemoveAll(dataDir)
+	}
+}
+
+// quitIfClosed ends Tonebench when its window is closed before installing.
+func (a *App) quitIfClosed() {
+	time.Sleep(20 * time.Second) // the first start of the window can be slow
+	for {
+		time.Sleep(time.Second)
+		a.mu.Lock()
+		stop, idle := !a.install, time.Since(a.lastPing) > 6*time.Second && !a.busy
+		a.mu.Unlock()
+		if stop {
+			return
+		}
+		if idle {
+			requestQuit()
+			return
+		}
+	}
 }

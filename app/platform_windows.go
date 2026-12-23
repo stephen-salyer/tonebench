@@ -251,7 +251,20 @@ func revokeConfigWrite(dir, sid string) error {
 // lockPluginDir removes write access that versions 1.0 and 1.1 gave to all users.
 func lockPluginDir(dir string) error { return icacls(dir, "/remove:g", "*"+usersSID) }
 
-func pluginDirOpen(dir string) bool { return dirWritable(dir) }
+// pluginDirOpen: can someone who isn't an admin write there? An admin always can,
+// so when Tonebench itself runs as one, the test would mean nothing.
+func pluginDirOpen(dir string) bool { return !isElevated() && dirWritable(dir) }
+
+func isElevated() bool {
+	t, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return false
+	}
+	defer t.Close()
+	var on, n uint32
+	err = syscall.GetTokenInformation(t, 20 /*TokenElevation*/, (*byte)(unsafe.Pointer(&on)), 4, &n)
+	return err == nil && on != 0
+}
 
 // removeOrDefer deletes a file, or leaves it for Windows to delete at the next
 // restart if the audio service still has it open.

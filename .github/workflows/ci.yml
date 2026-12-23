@@ -48,6 +48,7 @@ jobs:
         with: { name: Tonebench-test-build, path: dist/Tonebench.exe, retention-days: 14 }
   # The Install button on a clean PC: real Equalizer APO, real sound.
   one-click:
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, windows-2022] }

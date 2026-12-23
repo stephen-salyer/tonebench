@@ -159,11 +159,20 @@ type attachPlan struct {
 	Delete []string
 }
 
-// planAttach takes the device's effect settings (exists=false if it has none) and
-// whether Windows 11 shows it as one combined Bluetooth device.
-func planAttach(fx map[string]string, exists, combined bool) attachPlan {
-	pre, post := fxSFX, fxEFX
-	altPre, altPost := fxLFX, fxGFX
+// attachMode is the pair of effect stages to use. Which ones Windows really runs
+// depends on the device and the Windows version, so attaching tries them in turn.
+type attachMode int
+
+const (
+	modeSFXEFX attachMode = iota
+	modeSFXMFX
+	modeLFXGFX
+)
+
+// modesToTry starts with the one most likely to work for this device. exists is
+// false if it has no effect settings; combined is how Windows 11 shows some
+// Bluetooth headphones.
+func modesToTry(fx map[string]string, exists, combined bool) []attachMode {
 	old := fx[fxLFX] != "" || fx[fxGFX] != ""
 	newer := false
 	for name := range fx {
@@ -176,9 +185,21 @@ func planAttach(fx map[string]string, exists, combined bool) attachPlan {
 	}
 	switch {
 	case !exists || (old && !newer): // the driver only knows the older kind
-		pre, post, altPre, altPost = fxLFX, fxGFX, fxSFX, fxMFX
+		return []attachMode{modeLFXGFX, modeSFXEFX, modeSFXMFX}
 	case combined: // the last stage never runs on these
+		return []attachMode{modeSFXMFX, modeSFXEFX, modeLFXGFX}
+	}
+	return []attachMode{modeSFXEFX, modeSFXMFX, modeLFXGFX}
+}
+
+// planAttach takes the device's own effect settings, from before Equalizer APO.
+func planAttach(fx map[string]string, exists bool, mode attachMode) attachPlan {
+	pre, post, altPre, altPost := fxSFX, fxEFX, fxLFX, fxGFX
+	switch mode {
+	case modeSFXMFX:
 		post = fxMFX
+	case modeLFXGFX:
+		pre, post, altPre, altPost = fxLFX, fxGFX, fxSFX, fxMFX
 	}
 
 	p := attachPlan{Child: map[string]string{}, Set: map[string]string{pre: apoPreMix, post: apoPostMix}}

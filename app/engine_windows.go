@@ -3,7 +3,7 @@
 package main
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,11 @@ var (
 	procRegEnumValueW        = advapi32.NewProc("RegEnumValueW")
 	procLookupPrivilegeValue = advapi32.NewProc("LookupPrivilegeValueW")
 	procAdjustPrivileges     = advapi32.NewProc("AdjustTokenPrivileges")
+
+	procInitSecurityDescriptor    = advapi32.NewProc("InitializeSecurityDescriptor")
+	procSetSecurityDescriptorDacl = advapi32.NewProc("SetSecurityDescriptorDacl")
+	procCreateNamedPipeW          = kernel32.NewProc("CreateNamedPipeW")
+	procConnectNamedPipe          = kernel32.NewProc("ConnectNamedPipe")
 )
 
 const (
@@ -51,18 +57,27 @@ func (o *comObject) call(method int, args ...uintptr) int32 {
 	return int32(r)
 }
 
+func newEnumerator() *comObject {
+	clsid := syscall.GUID{Data1: 0xBCDE0395, Data2: 0xE52F, Data3: 0x467C, Data4: [8]byte{0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}}
+	iid := syscall.GUID{Data1: 0xA95664D2, Data2: 0x9614, Data3: 0x4F35, Data4: [8]byte{0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}}
+	var enum *comObject
+	if r, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsid)), 0, 23, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&enum))); int32(r) < 0 || enum == nil {
+		return nil
+	}
+	return enum
+}
+
 func defaultDeviceID() string {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, 0); int32(r) >= 0 {
 		defer procCoUninitialize.Call()
 	}
-	clsid := syscall.GUID{Data1: 0xBCDE0395, Data2: 0xE52F, Data3: 0x467C, Data4: [8]byte{0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}}
-	iid := syscall.GUID{Data1: 0xA95664D2, Data2: 0x9614, Data3: 0x4F35, Data4: [8]byte{0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}}
-	var enum, dev *comObject
-	if r, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsid)), 0, 23, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&enum))); int32(r) < 0 || enum == nil {
+	enum := newEnumerator()
+	if enum == nil {
 		return ""
 	}
+	var dev *comObject
 	defer enum.call(2) // Release
 	// GetDefaultAudioEndpoint: playback, for games and system sounds
 	if enum.call(4, 0, 0, uintptr(unsafe.Pointer(&dev))) < 0 || dev == nil {
@@ -180,23 +195,44 @@ func setValue(h syscall.Handle, name, v string, multi bool) error {
 	return nil
 }
 
+// attachDevice turns Equalizer APO on for a device, then checks that Windows runs
+// it there. If not, it tries the next pair of effect stages.
 func attachDevice(id, installDir string) error {
 	if !guidRe.MatchString(id) {
-		return errors.New("not a device id")
+		return errDevice
 	}
 	fx, exists := readFx(id)
-	if isAttached(fx) {
-		return nil
-	}
 	if err := enablePrivileges("SeBackupPrivilege", "SeRestorePrivilege"); err != nil {
 		return err
 	}
-	combined := regString(hkeyLocalMachine, renderKey+id+`\Properties`, "{b3f8fa53-0004-438e-9003-51a46e139bfc},41") != ""
-	plan := planAttach(fx, exists, combined)
 	if exists { // Equalizer APO's uninstaller cleans up .reg files here
 		_ = hidden(exec.Command(system32("reg.exe"), "export", `HKLM\`+renderKey+id+`\FxProperties`, filepath.Join(installDir, "backup_"+strings.Trim(id, "{}")+".reg"), "/y")).Run()
 	}
+	combined := regString(hkeyLocalMachine, renderKey+id+`\Properties`, "{b3f8fa53-0004-438e-9003-51a46e139bfc},41") != ""
+	modes := modesToTry(fx, exists, combined)
+	heard := listenForEngine()
+	defer deleteMachineValue(`SOFTWARE\EqualizerAPO`, testPipeValue)
+	for _, mode := range modes {
+		if err := applyPlan(id, fx, planAttach(fx, exists, mode)); err != nil {
+			return errDevice
+		}
+		if restartAudio() != nil {
+			return needsRestart
+		}
+		if engineRuns(id, heard) {
+			return nil
+		}
+	}
+	// It may still start with the next restart of Windows. Keep the likeliest one.
+	if applyPlan(id, fx, planAttach(fx, exists, modes[0])) != nil {
+		return errDevice
+	}
+	return needsRestart
+}
 
+// applyPlan writes a plan. original is what the device had before the first one, so
+// that trying a second plan also undoes the first.
+func applyPlan(id string, original map[string]string, plan attachPlan) error {
 	child, err := openMachineKey(childAPOsKey + `\` + id)
 	if err != nil {
 		return err
@@ -213,24 +249,194 @@ func attachDevice(id, installDir string) error {
 	}
 	defer syscall.RegCloseKey(dev)
 	for _, k := range plan.Modes {
-		if _, ok := fx[k]; !ok {
+		if _, ok := original[k]; !ok {
 			if err := setValue(dev, k, defaultMode, true); err != nil {
 				return err
 			}
 		}
 	}
-	for k, v := range plan.Set {
-		if err := setValue(dev, k, v, false); err != nil {
+	for _, k := range fxSlots {
+		v := plan.Set[k]
+		if v == "" && !slices.Contains(plan.Delete, k) {
+			v = original[k]
+		}
+		if v == "" {
+			deleteValue(dev, k)
+		} else if err := setValue(dev, k, v, false); err != nil {
 			return err
 		}
 	}
-	for _, k := range plan.Delete {
-		procRegDeleteValueW.Call(uintptr(dev), uintptr(unsafe.Pointer(u16(k))))
+	if t := plan.Set[fxTitle]; t != "" {
+		_ = setValue(dev, fxTitle, t, false)
 	}
-	if now, _ := readFx(id); !isAttached(now) {
-		return errors.New("the change didn't stick")
-	}
+	deleteValue(dev, fxDisabled)
 	return nil
+}
+
+func deleteValue(h syscall.Handle, name string) {
+	procRegDeleteValueW.Call(uintptr(h), uintptr(unsafe.Pointer(u16(name))))
+}
+
+func deleteMachineValue(key, name string) {
+	if h, err := openMachineKey(key); err == nil {
+		deleteValue(h, name)
+		syscall.RegCloseKey(h)
+	}
+}
+
+// detachAll puts every playback device back to how it was before Equalizer APO,
+// from that program's own records.
+func detachAll() {
+	if enablePrivileges("SeBackupPrivilege", "SeRestorePrivilege") != nil {
+		return
+	}
+	for _, id := range subKeys(childAPOsKey) {
+		fx, exists := readFx(id)
+		if !guidRe.MatchString(id) || !exists || !isAttached(fx) {
+			continue
+		}
+		dev, err := openMachineKey(renderKey + id + `\FxProperties`)
+		if err != nil {
+			continue
+		}
+		for _, k := range fxSlots {
+			switch was := regString(hkeyLocalMachine, childAPOsKey+`\`+id, k); was {
+			case "":
+			case "!KEY":
+				deleteValue(dev, fxTitle)
+				fallthrough
+			case "!VALUE":
+				deleteValue(dev, k)
+			default:
+				_ = setValue(dev, k, was, false)
+			}
+		}
+		syscall.RegCloseKey(dev)
+		procRegDeleteTreeW.Call(hkeyLocalMachine, uintptr(unsafe.Pointer(u16(childAPOsKey+`\`+id))))
+	}
+}
+
+func subKeys(path string) (out []string) {
+	var h syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, u16(path), 0, syscall.KEY_READ, &h) != nil {
+		return nil
+	}
+	defer syscall.RegCloseKey(h)
+	for i := uint32(0); ; i++ {
+		name := make([]uint16, 256)
+		n := uint32(len(name))
+		if syscall.RegEnumKeyEx(h, i, &name[0], &n, nil, nil, nil, nil) != nil {
+			return out
+		}
+		out = append(out, syscall.UTF16ToString(name[:n]))
+	}
+}
+
+// ---------- is it really running? ----------
+
+// Equalizer APO can report on a named pipe when Windows starts it on a device. Its
+// Device Selector uses the same thing to test an installation.
+const (
+	testPipeValue = "DeviceTestPipeName"
+	testPipeName  = "TonebenchDeviceTest"
+)
+
+func listenForEngine() <-chan string {
+	heard := make(chan string, 64)
+	// The audio service runs as another user, so the pipe has to let anyone write.
+	// All it accepts is "this stage started on that device".
+	var sd [64]byte
+	procInitSecurityDescriptor.Call(uintptr(unsafe.Pointer(&sd[0])), 1)
+	procSetSecurityDescriptorDacl.Call(uintptr(unsafe.Pointer(&sd[0])), 1, 0, 0)
+	go func() {
+		sa := &syscall.SecurityAttributes{SecurityDescriptor: uintptr(unsafe.Pointer(&sd[0]))}
+		sa.Length = uint32(unsafe.Sizeof(*sa))
+		for {
+			h, _, _ := procCreateNamedPipeW.Call(uintptr(unsafe.Pointer(u16(`\\.\pipe\`+testPipeName))), 1, /*inbound*/
+				4|2|8 /*messages, local only*/, 255, 0, 1024, 0, uintptr(unsafe.Pointer(sa)))
+			if syscall.Handle(h) == syscall.InvalidHandle {
+				return
+			}
+			procConnectNamedPipe.Call(h, 0)
+			buf := make([]byte, 1024)
+			var n uint32
+			if syscall.ReadFile(syscall.Handle(h), buf, &n, nil) == nil && n > 0 {
+				select {
+				case heard <- string(buf[:n]):
+				default:
+				}
+			}
+			syscall.CloseHandle(syscall.Handle(h))
+		}
+	}()
+	if k, err := openMachineKey(`SOFTWARE\EqualizerAPO`); err == nil {
+		_ = setValue(k, testPipeValue, testPipeName, false)
+		syscall.RegCloseKey(k)
+	}
+	return heard
+}
+
+// engineRuns opens the device without playing anything, which makes Windows start
+// its effects, and waits for the stage that does the equalizing to report in.
+func engineRuns(id string, heard <-chan string) bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if r, _, _ := procCoInitializeEx.Call(0, 0); int32(r) >= 0 {
+		defer procCoUninitialize.Call()
+	}
+	for len(heard) > 0 {
+		<-heard
+	}
+	var closeStream func()
+	for i := 0; i < 20 && closeStream == nil; i++ { // the audio service has just restarted
+		if closeStream = openStream(id); closeStream == nil {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	if closeStream == nil {
+		return false
+	}
+	defer closeStream()
+	limit := time.After(4 * time.Second)
+	for {
+		select {
+		case m := <-heard:
+			var msg struct{ DeviceGUID, Stage, Phase string }
+			if json.Unmarshal([]byte(m), &msg) == nil && msg.Stage == "PostMix" && msg.Phase == "Initialize" && strings.EqualFold(msg.DeviceGUID, id) {
+				return true
+			}
+		case <-limit:
+			return false
+		}
+	}
+}
+
+func openStream(id string) func() {
+	enum := newEnumerator()
+	if enum == nil {
+		return nil
+	}
+	defer enum.call(2)
+	var dev, client *comObject
+	if enum.call(5, uintptr(unsafe.Pointer(u16("{0.0.0.00000000}."+id))), uintptr(unsafe.Pointer(&dev))) < 0 || dev == nil { // GetDevice
+		return nil
+	}
+	defer dev.call(2)
+	iid := syscall.GUID{Data1: 0x1CB9AD4C, Data2: 0xDBFA, Data3: 0x4C32, Data4: [8]byte{0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}} // IAudioClient
+	if dev.call(3, uintptr(unsafe.Pointer(&iid)), 23, 0, uintptr(unsafe.Pointer(&client))) < 0 || client == nil {                        // Activate
+		return nil
+	}
+	var format *byte
+	if client.call(8, uintptr(unsafe.Pointer(&format))) < 0 || format == nil { // GetMixFormat
+		client.call(2)
+		return nil
+	}
+	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(format)))
+	if client.call(3, 0 /*shared*/, 0, 1000000 /*100 ms*/, 0, uintptr(unsafe.Pointer(format)), 0) < 0 { // Initialize
+		client.call(2)
+		return nil
+	}
+	return func() { client.call(2) }
 }
 
 func system32(name string) string { return filepath.Join(os.Getenv("SystemRoot"), "System32", name) }
@@ -290,11 +496,30 @@ func removeEngine() error {
 	if _, err := os.Stat(un); !info.Found || err != nil {
 		return nil
 	}
+	detachAll()
 	cmd := exec.Command(un)
+	cmd.Dir = info.InstallDir
 	// _?= makes it run in place, so waiting for it works. It must come last, unquoted.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + un + `" /S _?=` + info.InstallDir}
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	for i := 0; ; i++ {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			if i == 15 { // showing a message nobody will see; the devices are already done
+				_ = hidden(exec.Command(system32("taskkill.exe"), "/F", "/IM", "DeviceSelector.exe")).Run()
+			}
+			if i < 60 {
+				continue
+			}
+			_ = cmd.Process.Kill()
+			return errEngine
+		}
+		break
 	}
 	_ = restartAudio()
 	if strings.EqualFold(filepath.Base(info.InstallDir), "EqualizerAPO") {

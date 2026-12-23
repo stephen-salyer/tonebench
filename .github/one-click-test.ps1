@@ -46,6 +46,8 @@ Check ($r.appVersion) "the button worked: $r"
 Check (Test-Path "$apo\EqualizerAPO.dll") 'Equalizer APO installed'
 Check (-not (Get-Process DeviceSelector, EqualizerAPO -ErrorAction Ignore)) 'no other windows left open'
 Check ($r.device.attached) 'turned on for the headphones'
+Check (-not $r.error) "no restart of Windows needed $($r.error)"
+Check (-not (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').DeviceTestPipeName) 'test switched off again'
 Check (-not $r.needsSetup -and $r.apo.link -eq 'ok') 'nothing left to set up'
 Check ($r.autostart -and (Test-Path "$app\Tonebench.exe")) 'Tonebench installed, starts with Windows as chosen'
 Check (-not (Get-ChildItem $env:ProgramFiles -Filter 'TonebenchSetup-*')) 'download cleaned up'
@@ -63,7 +65,9 @@ Check ([Math]::Abs(($comp - $flat) + 21) -lt 2) "compressor turns a loud tone do
 Ask '/api/preset/apply' '{"name":"Flat"}' | Out-Null; Start-Sleep 2
 Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'and Flat puts it back'
 
-Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes' -Wait
+Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes'
+for ($i = 0; $i -lt 90 -and (Get-Process Tonebench -ErrorAction Ignore); $i++) { Start-Sleep 1 }
+"uninstall took $i s"
 Start-Sleep 8
 Check (-not (Test-Path $app)) 'Tonebench removed'
 Check (-not (Test-Path "$apo\EqualizerAPO.dll") -or (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations) 'Equalizer APO removed'

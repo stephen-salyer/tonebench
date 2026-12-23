@@ -29,7 +29,7 @@ func TestPlanAttach(t *testing.T) {
 		"mixed driver":       {map[string]string{fxLFX: drv, fxGFX: drv2, fxMFX: drv}, true, false, []string{fxSFX, fxEFX}, [2]string{drv, drv2}, 2, []string{fxLFX, fxGFX}},
 		"combined bluetooth": {map[string]string{fxMFX: drv}, true, true, []string{fxSFX, fxMFX}, [2]string{"", drv}, 2, nil},
 	} {
-		p := planAttach(c.fx, c.exists, c.combined)
+		p := planAttach(c.fx, c.exists, modesToTry(c.fx, c.exists, c.combined)[0])
 		for _, s := range c.set {
 			if p.Set[s] == "" {
 				t.Errorf("%s: %s not set: %v", name, s, p.Set)

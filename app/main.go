@@ -747,11 +747,7 @@ func runSetup(sid, device string) error {
 		}
 	}
 	if device != "" && !deviceAttached(device) {
-		if err := attachDevice(device, info.InstallDir); err != nil {
-			log.Println("attach:", err)
-			return errDevice
-		}
-		changed = true
+		return attachDevice(device, info.InstallDir) // restarts the audio service
 	}
 	if changed && restartAudio() != nil {
 		return needsRestart

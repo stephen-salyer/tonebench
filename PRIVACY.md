@@ -1,6 +1,8 @@
 # Privacy
 
-Tonebench doesn't collect, store or send any personal data. It has no accounts, analytics, ads, crash reports or update checks, and it makes no internet connections.
+Tonebench doesn't collect, store or send any personal data. It has no accounts, analytics, ads, crash reports or update checks.
+
+It goes online for one thing: if you click **Install** and don't have Equalizer APO, it downloads that program from SourceForge. SourceForge and its mirror then see your IP address, as with any download, under [its own privacy policy](https://slashdotmedia.com/privacy-statement/).
 
 - **Settings and presets** stay in `%APPDATA%\Tonebench` on your PC.
 - **Switching by app** looks at the name and window title of the program in front, once a second. The program's file name is written to a local log when it causes a switch. The log is replaced each time Tonebench starts.

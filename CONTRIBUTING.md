@@ -8,6 +8,7 @@ Bug reports are the most useful thing right now. Please include your Windows ver
 |---|---|
 | `app/main.go` | Presets, EQ config, local server |
 | `app/apoconfig.go` | Adding Tonebench to Equalizer APO's config and taking it out |
+| `app/engine.go`, `app/engine_windows.go` | Getting Equalizer APO and turning it on for a device |
 | `app/store.go` | Saving settings, backups |
 | `app/platform_windows.go` | Tray, hotkeys, window, install and uninstall |
 | `app/platform_other.go` | Stand-ins so the app can be developed on Linux or macOS |
@@ -30,6 +31,6 @@ Please run `gofmt`, `go vet` and `go test` before a pull request, and add a test
 ## Releasing
 
 1. Change `app/VERSION` and add a section to `CHANGELOG.md`.
-2. Push a tag with the same version, for example `v2.0.0-beta.1`. The release workflow tests, builds and makes a **draft** release. Check it, then publish it.
+2. Push a tag with the same version, for example `v2.0.0-beta.2`. The release workflow tests, builds and makes a **draft** release. Check it, then publish it.
 
 You can also create the tag by publishing a release on GitHub's release page. The workflow then adds the files and checksums a few minutes later.

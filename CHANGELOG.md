@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.2
+
+- One-click install: Tonebench now gets Equalizer APO, installs it and turns it on for your headphones, with one Windows prompt
+- Checks that the EQ really runs on your device, and tries another way if it doesn't
+- Offers to turn itself on when you switch to other headphones or speakers
+- Uninstalling also removes Equalizer APO if Tonebench installed it
+
 ## 2.0.0-beta.1
 
 First public beta.

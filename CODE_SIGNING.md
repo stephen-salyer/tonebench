@@ -8,4 +8,4 @@
 - Changes from other people are reviewed before they are merged.
 - Everyone on the team uses multi-factor authentication for GitHub and SignPath.
 
-**Privacy:** this program will not transfer any information to other networked systems. See [PRIVACY.md](PRIVACY.md).
+**Privacy:** this program will not transfer any information to other networked systems unless specifically requested by the user. The one request it makes is to download Equalizer APO when the user clicks Install. See [PRIVACY.md](PRIVACY.md).

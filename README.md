@@ -1,6 +1,6 @@
 # Tonebench
 
-A good-looking equalizer and compressor for Windows, with presets that switch by themselves when you open a game. It is a front end for [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), so there's no virtual sound device and next to no added delay.
+A good-looking equalizer and compressor for Windows, with presets that switch by themselves when you open a game. It is a front end for [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), so there's no virtual sound device and next to no added delay. Tonebench installs it for you.
 
 ![The Tonebench window: presets on the left, the EQ wrapped around a dial, and settings on the right](docs/screenshot.png)
 
@@ -19,9 +19,12 @@ A good-looking equalizer and compressor for Windows, with presets that switch by
 
 You need 64-bit Windows 10 or 11 and Microsoft Edge, which Windows includes.
 
-1. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/). Select your headphones or speakers when it asks, then restart Windows.
-2. Download the zip from [Releases](../../releases), unzip it and run **Tonebench.exe**.
-3. Click **Run setup** in Tonebench and approve the Windows prompt.
+1. Download the zip from [Releases](../../releases), unzip it and run **Tonebench.exe**.
+2. Click **Install** and approve the Windows prompt.
+
+That's all. If you don't have Equalizer APO, Tonebench downloads it from SourceForge, checks that it is the exact file expected, installs it and turns it on for the headphones or speakers you're using. Sound stops for a few seconds while this happens. A few PCs need a restart afterwards, and Tonebench says so if yours does.
+
+When you switch to other headphones, Tonebench offers to turn itself on for them too.
 
 Until releases are signed, Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**. Each release lists a SHA-256 checksum you can compare first.
 
@@ -35,14 +38,16 @@ To update, run the new Tonebench.exe. Your presets and settings stay.
 | Settings, presets and a log | `%APPDATA%\Tonebench` |
 | Start menu entry, and start with Windows if you choose it | Your user account only |
 | Its own file, and a marked block that includes it | `Tonebench.txt` and `config.txt` in Equalizer APO's config folder |
-| Write access for your user account | Equalizer APO's config folder |
+| Write access for your user account only | Equalizer APO's config folder |
+| Equalizer APO, if you don't have it | `C:\Program Files\EqualizerAPO` |
+| Equalizer APO turned on for a device, and a backup of what was there | That device's effect settings in the registry |
 | The compressor plugin | `VSTPlugins\Tonebench` in Equalizer APO's folder |
 
 If Equalizer APO already has settings, Tonebench asks whether to run after them or replace them. Replaced settings are backed up.
 
 ## Uninstall
 
-Go to Windows **Settings > Apps > Installed apps > Tonebench > Uninstall**. This puts your earlier Equalizer APO settings back, removes the compressor and the write access, and asks whether to keep your presets. Equalizer APO itself stays.
+Go to Windows **Settings > Apps > Installed apps > Tonebench > Uninstall**. This puts your earlier Equalizer APO settings back, removes the compressor, and asks whether to keep your presets. Equalizer APO is removed too if Tonebench installed it. If you had it before, it stays.
 
 ## Good to know
 
@@ -53,7 +58,7 @@ Go to Windows **Settings > Apps > Installed apps > Tonebench > Uninstall**. This
 
 ## Privacy
 
-Tonebench collects nothing and makes no internet connections. See [PRIVACY.md](PRIVACY.md).
+Tonebench collects nothing. It goes online only to download Equalizer APO, when you click Install and don't have it yet. See [PRIVACY.md](PRIVACY.md).
 
 ## Code signing policy
 

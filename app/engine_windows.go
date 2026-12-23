@@ -443,8 +443,27 @@ func system32(name string) string { return filepath.Join(os.Getenv("SystemRoot")
 
 // restartAudio makes Windows load the changes. Sound stops for a moment.
 func restartAudio() error {
-	return hidden(exec.Command(system32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command",
-		"Restart-Service -Name AudioSrv -Force -ErrorAction Stop")).Run()
+	had := defaultDeviceID() != ""
+	var err error
+	for try := 0; try < 2; try++ {
+		err = hidden(exec.Command(system32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command",
+			"Restart-Service -Name AudioSrv -Force -ErrorAction Stop")).Run()
+		if err == nil && !had {
+			return nil
+		}
+		// Don't leave before Windows has its playback device back.
+		for i := 0; err == nil && i < 40; i++ {
+			if defaultDeviceID() != "" {
+				return nil
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		log.Println("sound did not come back after restarting the audio service:", err)
+	}
+	if err == nil {
+		err = errDevice
+	}
+	return err
 }
 
 // installEngine downloads and silently installs Equalizer APO. Its installer ends

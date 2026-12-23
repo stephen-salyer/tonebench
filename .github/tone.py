@@ -17,6 +17,9 @@ t = np.arange(rate * seconds) / rate
 tone = 0.25 * np.sin(2 * np.pi * hz * t)[:, None].repeat(2, 1).astype("float32")
 rec = sd.playrec(tone, rate, channels=2, device=(mic, out), extra_settings=(convert, convert), blocking=True)[:, 0]
 part = rec[rate:-rate // 2]
-n = np.arange(len(part)) / rate
-level = abs(np.mean(part * np.exp(-2j * np.pi * hz * n))) * 2  # only the tone itself
+# Measure 0.1 s slices and take the middle one: a dropout on a busy test machine
+# shifts the wave, which would spoil an average over the whole recording.
+slices = part[:len(part) // 4800 * 4800].reshape(-1, 4800)
+wave = np.exp(-2j * np.pi * hz * np.arange(4800) / rate)
+level = np.median(abs((slices * wave).mean(axis=1))) * 2  # only the tone itself
 print(round(20 * np.log10(max(level, 1e-9)), 2))

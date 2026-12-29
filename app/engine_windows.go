@@ -35,6 +35,7 @@ var (
 	procSetSecurityDescriptorDacl = advapi32.NewProc("SetSecurityDescriptorDacl")
 	procCreateNamedPipeW          = kernel32.NewProc("CreateNamedPipeW")
 	procConnectNamedPipe          = kernel32.NewProc("ConnectNamedPipe")
+	procGetTickCount64            = kernel32.NewProc("GetTickCount64")
 )
 
 const (
@@ -100,21 +101,40 @@ func defaultDeviceID() string {
 	return ""
 }
 
-func currentDevice() Device {
-	id := defaultDeviceID()
-	if id == "" {
-		return Device{}
+// playbackDevices lists the devices that are plugged in and turned on.
+func playbackDevices() (out []Device) {
+	now := defaultDeviceID()
+	for _, id := range subKeys(strings.TrimSuffix(renderKey, `\`)) {
+		if !guidRe.MatchString(id) || (regDword(hkeyLocalMachine, renderKey+id, "DeviceState") != 1 && !strings.EqualFold(id, now)) {
+			continue
+		}
+		props := renderKey + id + `\Properties`
+		kind := regString(hkeyLocalMachine, props, "{a45c254e-df1c-4efd-8020-67d146a850e0},2")
+		name := regString(hkeyLocalMachine, props, "{b3f8fa53-0004-438e-9003-51a46e139bfc},6")
+		bus := regString(hkeyLocalMachine, props, "{a45c254e-df1c-4efd-8020-67d146a850e0},24")
+		if kind != "" && name != "" {
+			name = kind + " (" + name + ")"
+		} else {
+			name += kind
+		}
+		fx, _ := readFx(id)
+		out = append(out, Device{ID: id, Name: name, Attached: isAttached(fx), Current: strings.EqualFold(id, now), Virtual: looksVirtual(bus, name)})
 	}
-	props := renderKey + id + `\Properties`
-	kind := regString(hkeyLocalMachine, props, "{a45c254e-df1c-4efd-8020-67d146a850e0},2")
-	name := regString(hkeyLocalMachine, props, "{b3f8fa53-0004-438e-9003-51a46e139bfc},6")
-	if kind != "" && name != "" {
-		name = kind + " (" + name + ")"
-	} else {
-		name += kind
-	}
-	fx, _ := readFx(id)
-	return Device{ID: id, Name: name, Attached: isAttached(fx)}
+	return out
+}
+
+func regDword(root uintptr, key, value string) uint32 {
+	var v, size uint32 = 0, 4
+	procRegGetValueW.Call(root, uintptr(unsafe.Pointer(u16(key))), uintptr(unsafe.Pointer(u16(value))), 0x10, /*RRF_RT_REG_DWORD*/
+		0, uintptr(unsafe.Pointer(&v)), uintptr(unsafe.Pointer(&size)))
+	return v
+}
+
+// bootTime is when Windows last really started, in seconds. Shutting down with Fast
+// Startup doesn't count, and doesn't reload the sound system either.
+func bootTime() int64 {
+	ms, _, _ := procGetTickCount64.Call()
+	return time.Now().Unix() - int64(ms/1000)
 }
 
 func deviceAttached(id string) bool {
@@ -196,7 +216,8 @@ func setValue(h syscall.Handle, name, v string, multi bool) error {
 }
 
 // attachDevice turns Equalizer APO on for a device, then checks that Windows runs
-// it there. If not, it tries the next pair of effect stages.
+// it there. If not, it tries the next pair of effect stages. It also works for a
+// device that already has it, to repair one where it doesn't run.
 func attachDevice(id, installDir string) error {
 	if !guidRe.MatchString(id) {
 		return errDevice
@@ -205,7 +226,13 @@ func attachDevice(id, installDir string) error {
 	if err := enablePrivileges("SeBackupPrivilege", "SeRestorePrivilege"); err != nil {
 		return err
 	}
-	if exists { // Equalizer APO's uninstaller cleans up .reg files here
+	if isAttached(fx) {
+		record := map[string]string{}
+		for _, k := range fxSlots {
+			record[k] = regString(hkeyLocalMachine, childAPOsKey+`\`+id, k)
+		}
+		fx, exists = originalFx(fx, record)
+	} else if exists { // Equalizer APO's uninstaller cleans up .reg files here
 		_ = hidden(exec.Command(system32("reg.exe"), "export", `HKLM\`+renderKey+id+`\FxProperties`, filepath.Join(installDir, "backup_"+strings.Trim(id, "{}")+".reg"), "/y")).Run()
 	}
 	combined := regString(hkeyLocalMachine, renderKey+id+`\Properties`, "{b3f8fa53-0004-438e-9003-51a46e139bfc},41") != ""
@@ -214,20 +241,28 @@ func attachDevice(id, installDir string) error {
 	defer deleteMachineValue(`SOFTWARE\EqualizerAPO`, testPipeValue)
 	for _, mode := range modes {
 		if err := applyPlan(id, fx, planAttach(fx, exists, mode)); err != nil {
+			log.Println("attach:", err)
 			return errDevice
 		}
-		if restartAudio() != nil {
+		if err := restartAudio(); err != nil {
+			log.Println("audio service:", err)
 			return needsRestart
 		}
-		if engineRuns(id, heard) {
+		ran, opened := engineRuns(id, heard)
+		log.Printf("device %s, stages %d: opened %v, running %v", id, mode, opened, ran)
+		if ran {
 			return nil
+		}
+		if !opened { // in use by a program that doesn't share it, or not back yet
+			return unconfirmed
 		}
 	}
 	// It may still start with the next restart of Windows. Keep the likeliest one.
 	if applyPlan(id, fx, planAttach(fx, exists, modes[0])) != nil {
 		return errDevice
 	}
-	return needsRestart
+	_ = restartAudio()
+	return unconfirmed
 }
 
 // applyPlan writes a plan. original is what the device had before the first one, so
@@ -291,29 +326,56 @@ func detachAll() {
 		return
 	}
 	for _, id := range subKeys(childAPOsKey) {
-		fx, exists := readFx(id)
-		if !guidRe.MatchString(id) || !exists || !isAttached(fx) {
-			continue
+		if err := detachOne(id); err != nil {
+			log.Println("detach:", err)
 		}
-		dev, err := openMachineKey(renderKey + id + `\FxProperties`)
-		if err != nil {
-			continue
-		}
-		for _, k := range fxSlots {
-			switch was := regString(hkeyLocalMachine, childAPOsKey+`\`+id, k); was {
-			case "":
-			case "!KEY":
-				deleteValue(dev, fxTitle)
-				fallthrough
-			case "!VALUE":
+	}
+}
+
+// detachDevice does the same for one device.
+func detachDevice(id string) error {
+	if err := enablePrivileges("SeBackupPrivilege", "SeRestorePrivilege"); err != nil {
+		return err
+	}
+	if err := detachOne(id); err != nil {
+		log.Println("detach:", err)
+		return errDevice
+	}
+	if restartAudio() != nil {
+		return needsRestart
+	}
+	return nil
+}
+
+func detachOne(id string) error {
+	fx, exists := readFx(id)
+	if !guidRe.MatchString(id) || !exists || !isAttached(fx) {
+		return nil
+	}
+	dev, err := openMachineKey(renderKey + id + `\FxProperties`)
+	if err != nil {
+		return err
+	}
+	defer syscall.RegCloseKey(dev)
+	for _, k := range fxSlots {
+		switch was := regString(hkeyLocalMachine, childAPOsKey+`\`+id, k); was {
+		case "": // no record: only take out what is Equalizer APO's
+			if strings.EqualFold(fx[k], apoPreMix) || strings.EqualFold(fx[k], apoPostMix) {
 				deleteValue(dev, k)
-			default:
-				_ = setValue(dev, k, was, false)
+			}
+		case "!KEY":
+			deleteValue(dev, fxTitle)
+			fallthrough
+		case "!VALUE":
+			deleteValue(dev, k)
+		default:
+			if err := setValue(dev, k, was, false); err != nil {
+				return err
 			}
 		}
-		syscall.RegCloseKey(dev)
-		procRegDeleteTreeW.Call(hkeyLocalMachine, uintptr(unsafe.Pointer(u16(childAPOsKey+`\`+id))))
 	}
+	procRegDeleteTreeW.Call(hkeyLocalMachine, uintptr(unsafe.Pointer(u16(childAPOsKey+`\`+id))))
+	return nil
 }
 
 func subKeys(path string) (out []string) {
@@ -378,7 +440,7 @@ func listenForEngine() <-chan string {
 
 // engineRuns opens the device without playing anything, which makes Windows start
 // its effects, and waits for the stage that does the equalizing to report in.
-func engineRuns(id string, heard <-chan string) bool {
+func engineRuns(id string, heard <-chan string) (ran, opened bool) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, 0); int32(r) >= 0 {
@@ -388,13 +450,13 @@ func engineRuns(id string, heard <-chan string) bool {
 		<-heard
 	}
 	var closeStream func()
-	for i := 0; i < 20 && closeStream == nil; i++ { // the audio service has just restarted
+	for i := 0; i < 40 && closeStream == nil; i++ { // Bluetooth takes a while to come back
 		if closeStream = openStream(id); closeStream == nil {
 			time.Sleep(250 * time.Millisecond)
 		}
 	}
 	if closeStream == nil {
-		return false
+		return false, false
 	}
 	defer closeStream()
 	limit := time.After(4 * time.Second)
@@ -403,10 +465,10 @@ func engineRuns(id string, heard <-chan string) bool {
 		case m := <-heard:
 			var msg struct{ DeviceGUID, Stage, Phase string }
 			if json.Unmarshal([]byte(m), &msg) == nil && msg.Stage == "PostMix" && msg.Phase == "Initialize" && strings.EqualFold(msg.DeviceGUID, id) {
-				return true
+				return true, true
 			}
 		case <-limit:
-			return false
+			return false, true
 		}
 	}
 }
@@ -442,12 +504,29 @@ func openStream(id string) func() {
 func system32(name string) string { return filepath.Join(os.Getenv("SystemRoot"), "System32", name) }
 
 // restartAudio makes Windows load the changes. Sound stops for a moment.
+//
+// Other programs can have services that depend on the audio service. If one of
+// those doesn't come back, Windows reports an error although sound itself is fine,
+// so what counts is whether the audio service has a new process.
+const restartScript = `
+function Id { (Get-CimInstance Win32_Service -Filter "Name='AudioSrv'").ProcessId }
+$old = Id
+$others = @(Get-Service AudioSrv -DependentServices | Where-Object Status -eq Running)
+try { Restart-Service AudioSrv -Force -ErrorAction Stop; exit 0 } catch { "$_" }
+foreach ($s in @(Get-Service AudioSrv) + $others) { try { Start-Service $s -ErrorAction Stop } catch { "$_" } }
+$new = Id
+if ($new -and $new -ne $old) { exit 0 }
+exit 1`
+
 func restartAudio() error {
 	had := defaultDeviceID() != ""
 	var err error
 	for try := 0; try < 2; try++ {
-		err = hidden(exec.Command(system32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command",
-			"Restart-Service -Name AudioSrv -Force -ErrorAction Stop")).Run()
+		var out []byte
+		out, err = hidden(exec.Command(system32(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command", restartScript)).CombinedOutput()
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			log.Println("restarting the audio service:", msg)
+		}
 		if err == nil && !had {
 			return nil
 		}
@@ -466,7 +545,17 @@ func restartAudio() error {
 	return err
 }
 
-// installEngine downloads and silently installs Equalizer APO. Its installer ends
+// oldEngine: versions before 1.4 can't report whether they run on a device.
+func oldEngine(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "DeviceSelector.exe"))
+	return err != nil
+}
+
+// setupLog keeps what the admin helper did, for when something goes wrong.
+func setupLog(dir string) string { return filepath.Join(dir, "Tonebench-setup.log") }
+
+// installEngine downloads and silently installs Equalizer APO, or updates an older
+// one, which keeps its settings and devices. Its installer ends
 // by opening its Device Selector and waiting; that is closed, because Tonebench
 // attaches the device itself.
 func installEngine() error {

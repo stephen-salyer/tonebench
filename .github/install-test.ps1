@@ -26,6 +26,7 @@ function Ask($path, $body) {
 
 New-Item "$apo\config" -ItemType Directory -Force | Out-Null
 Set-Content "$apo\config\config.txt" $theirs
+Set-Content "$apo\DeviceSelector.exe" "" # 1.4 or later has this
 New-Item 'HKLM:\SOFTWARE\EqualizerAPO' -Force | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO' InstallPath $apo
 

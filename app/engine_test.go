@@ -140,3 +140,66 @@ func TestNothingWrittenBeforeInstall(t *testing.T) {
 		t.Fatal("not linked after installing")
 	}
 }
+
+func TestWhatToAsk(t *testing.T) {
+	usb := Device{ID: "usb", Name: "Headset"}
+	hdmi := Device{ID: "hdmi", Name: "Monitor"}
+	sonar := Device{ID: "sonar", Name: "Sonar - Gaming", Virtual: true}
+	now := func(d Device) Device { d.Current = true; return d }
+	on := func(d Device) Device { d.Attached = true; return d }
+	for _, c := range []struct {
+		name string
+		devs []Device
+		kind string
+		id   string
+	}{
+		{"nothing connected", nil, "", ""},
+		{"plain headset", []Device{now(usb), hdmi}, "on", "usb"},
+		{"plain headset, on", []Device{on(now(usb)), hdmi}, "", ""},
+		{"another device is on, but not this one", []Device{now(usb), on(hdmi)}, "on", "usb"},
+		{"program in front of one headset", []Device{now(sonar), usb}, "on", "usb"},
+		{"program, headset on", []Device{now(sonar), on(usb), hdmi}, "", ""},
+		{"program, two real devices", []Device{now(sonar), usb, hdmi}, "choose", "sonar"},
+		{"program, only its own device on", []Device{on(now(sonar)), usb, hdmi}, "", ""},
+		{"both on", []Device{on(now(sonar)), on(usb)}, "double", "sonar"},
+		{"only a virtual device", []Device{now(sonar)}, "on", "sonar"},
+	} {
+		got := whatToAsk(c.devs, func(string) bool { return false })
+		if (got == nil) != (c.kind == "") || got != nil && (got.Kind != c.kind || got.Device.ID != c.id) {
+			t.Errorf("%s: got %+v", c.name, got)
+		}
+	}
+	if got := whatToAsk([]Device{now(usb)}, func(id string) bool { return id == "usb" }); got == nil || got.Kind != "lost" {
+		t.Errorf("turned off by an update: got %+v", got)
+	}
+}
+
+func TestSetupNeverDoublesUp(t *testing.T) {
+	a := &App{devices: []Device{{ID: "sonar", Virtual: true, Current: true}, {ID: "usb", Attached: true}}}
+	a.device = a.devices[0]
+	if id := a.setupDeviceLocked(); id != "usb" {
+		t.Errorf("would set up %q", id)
+	}
+	a.devices = []Device{{ID: "usb", Current: true}}
+	a.device, a.state.SkipDevices = a.devices[0], []string{"usb"}
+	if id := a.setupDeviceLocked(); id != "" {
+		t.Errorf("turned on a device the user turned off: %q", id)
+	}
+}
+
+// Repairing starts from what the driver had, not from what Equalizer APO wrote.
+func TestOriginalFx(t *testing.T) {
+	before := map[string]string{fxSFX: "{driver-sfx}", fxMFX: "{driver-mfx}", "other": "x"}
+	p := planAttach(before, true, modeSFXEFX)
+	after := map[string]string{"other": "x", fxMFX: "{driver-mfx}"}
+	for k, v := range p.Set {
+		after[k] = v
+	}
+	got, exists := originalFx(after, p.Child)
+	if !exists || got[fxSFX] != "{driver-sfx}" || got[fxMFX] != "{driver-mfx}" || got[fxEFX] != "" || got["other"] != "x" {
+		t.Fatalf("got %v %v", got, exists)
+	}
+	if _, exists := originalFx(map[string]string{fxLFX: apoPreMix}, planAttach(nil, false, modeLFXGFX).Child); exists {
+		t.Fatal("a device without settings of its own")
+	}
+}

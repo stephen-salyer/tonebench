@@ -105,8 +105,18 @@ type State struct {
 	Welcomed    bool     `json:"welcomed"`    // first-run questions answered
 	SetupRev    int      `json:"setupRev"`    // last admin setup that finished
 	OwnEngine   bool     `json:"ownEngine"`   // Tonebench installed Equalizer APO
-	SkipDevices []string `json:"skipDevices"` // devices the user said "not now" to
+	SkipDevices []string `json:"skipDevices"` // devices the user said "not now" to, or turned off
+	OnDevices   []string `json:"onDevices"`   // devices Tonebench has been on for
+	Recheck     *Recheck `json:"recheck"`     // a device where it may need a restart
 	Schema      int      `json:"schema"`
+}
+
+// Recheck remembers that Windows may need a restart before a device works. It goes
+// away by itself after one, so nobody is asked twice.
+type Recheck struct {
+	Device string `json:"device"`
+	Failed bool   `json:"failed"` // the audio service wouldn't restart
+	Boot   int64  `json:"boot"`
 }
 
 func defaultRules() []Rule {
@@ -124,9 +134,10 @@ type App struct {
 	version   int64 // bumps on every change, UI polls it
 	dataDir   string
 	apo       APOInfo
-	device    Device
-	install   bool // running from a download, not installed yet
-	busy      bool // setup is running
+	device    Device   // the one playing now
+	devices   []Device // all that are on
+	install   bool     // running from a download, not installed yet
+	busy      bool     // setup is running
 	lastPing  time.Time
 	window    string // id of the one page allowed to be open; the newest wins
 	lastError string // last action that failed
@@ -150,6 +161,7 @@ type APOInfo struct {
 	PluginOpen bool      `json:"pluginOpen"`
 	PluginPath string    `json:"pluginPath"` // installed copy matching this build, if any
 	Link       linkState `json:"link"`
+	Old        bool      `json:"old"` // too old to check that it runs; setup updates it
 }
 
 func defaultDynamics() Dynamics {
@@ -455,22 +467,79 @@ func (a *App) linkLocked(keep bool) {
 // watchDevice notices when sound moves to another device, or when a driver or
 // Windows update has taken Equalizer APO off the current one.
 func (a *App) watchDevice() {
-	d := currentDevice()
+	devs := playbackDevices()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if d != a.device && !a.busy {
-		log.Printf("playing through %q, attached: %v", d.Name, d.Attached)
-		a.device = d
-		a.version++
+	if !a.busy {
+		a.setDevicesLocked(devs)
 	}
 }
 
-func (a *App) needsSetupLocked() bool {
-	return !a.apo.Found || !a.apo.Writable || !a.apo.PluginOK || a.apo.PluginOpen || a.state.SetupRev < setupRev
+func (a *App) setDevicesLocked(devs []Device) {
+	if slices.Equal(devs, a.devices) {
+		return
+	}
+	a.devices, a.device = devs, Device{}
+	a.version++
+	learned := false
+	for _, d := range devs {
+		log.Printf("device %q: playing %v, attached %v, virtual %v", d.Name, d.Current, d.Attached, d.Virtual)
+		if d.Current {
+			a.device = d
+		}
+		if d.Attached && !slices.Contains(a.state.OnDevices, d.ID) {
+			a.state.OnDevices = append(a.state.OnDevices, d.ID)
+			learned = true
+		}
+	}
+	if learned && !a.install {
+		a.saveLocked()
+	}
 }
 
-// setup runs the admin step: everything that is still missing, in one go.
-func (a *App) setup() error {
+func (a *App) askLocked() *Ask {
+	return whatToAsk(a.devices, func(id string) bool { return slices.Contains(a.state.OnDevices, id) })
+}
+
+func (a *App) needsSetupLocked() bool {
+	return !a.apo.Found || !a.apo.Writable || !a.apo.PluginOK || a.apo.PluginOpen || a.apo.Old || a.state.SetupRev < setupRev
+}
+
+// setup runs the admin step: everything that is still missing, in one go. id is the
+// device to turn Tonebench on for; repair also checks one where it is on already.
+func (a *App) setup(id string, repair bool) error {
+	a.mu.Lock()
+	if id == "" {
+		id = a.setupDeviceLocked()
+	}
+	a.mu.Unlock()
+	return a.elevated(id, true, func() error { return runSetupElevated(id, repair) })
+}
+
+// setupDeviceLocked picks the device when nobody chose one: where it is needed, or
+// else one that has it already, in case it has to be repaired.
+func (a *App) setupDeviceLocked() string {
+	ask := a.askLocked()
+	if ask != nil && ask.Kind != "double" && !slices.Contains(a.state.SkipDevices, ask.Device.ID) {
+		return ask.Device.ID
+	}
+	if a.device.Attached {
+		return a.device.ID
+	}
+	for _, d := range a.devices {
+		if d.Attached {
+			return d.ID
+		}
+	}
+	return ""
+}
+
+// turnOff takes Tonebench off a device.
+func (a *App) turnOff(id string) error {
+	return a.elevated(id, false, func() error { return runDetachElevated(id) })
+}
+
+func (a *App) elevated(id string, on bool, run func() error) error {
 	a.mu.Lock()
 	if a.busy {
 		a.mu.Unlock()
@@ -480,31 +549,53 @@ func (a *App) setup() error {
 	had := a.apo.Found
 	a.mu.Unlock()
 
-	device := currentDevice()
-	err := runSetupElevated(device.ID)
+	err := run()
 	a.refreshAPO()
-	device = currentDevice()
-	log.Printf("setup: %v, playing through %q, attached: %v", err, device.Name, device.Attached)
+	devs := playbackDevices()
+	log.Printf("setup of %s, on %v: %v", id, on, err)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.busy, a.device, a.lastPing = false, device, time.Now()
+	a.busy, a.lastPing = false, time.Now()
 	a.version++
 	if !had && a.apo.Found {
 		a.state.OwnEngine = true
 	}
-	restart := err == needsRestart
-	if err != nil && !restart {
+	done := err == nil || err == needsRestart || err == unconfirmed
+	if done {
+		without := func(ids []string) []string {
+			return slices.DeleteFunc(slices.Clone(ids), func(x string) bool { return x == id })
+		}
+		a.state.SkipDevices, a.state.OnDevices = without(a.state.SkipDevices), without(a.state.OnDevices)
+		if !on {
+			a.state.SkipDevices = append(a.state.SkipDevices, id)
+		}
+		a.state.Recheck = nil
+		if err != nil {
+			a.state.Recheck = &Recheck{Device: deviceName(devs, id), Failed: err == needsRestart, Boot: bootTime()}
+		}
+	}
+	a.setDevicesLocked(devs)
+	if !done {
 		a.saveLocked()
 		return err
 	}
-	a.state.SetupRev = setupRev
-	a.state.Enabled = true
-	a.applyLocked()
-	if restart {
-		a.notice = "Restart Windows once to finish setting up."
+	if on {
+		a.state.SetupRev = setupRev
+		a.state.Enabled = true
 	}
+	a.applyLocked()
+	a.saveLocked()
 	return nil
+}
+
+func deviceName(devs []Device, id string) string {
+	for _, d := range devs {
+		if d.ID == id {
+			return d.Name
+		}
+	}
+	return "your headphones"
 }
 
 // watchLink notices when another program takes over Equalizer APO's config.
@@ -684,6 +775,7 @@ func (a *App) refreshAPO() {
 	info := detectAPO()
 	if info.Found {
 		info.Writable = dirWritable(info.ConfigDir)
+		info.Old = oldEngine(info.InstallDir)
 		// The plugin is only installed/updated by the admin setup step.
 		info.PluginPath = installedPlugin(info)
 		info.PluginOK = info.PluginPath != ""
@@ -709,14 +801,16 @@ func dirWritable(dir string) bool {
 // runSetup is executed in the elevated helper process.
 // sid is the Windows user who asked for it, and the only one who gets write access.
 // device is the playback device to turn Tonebench on for, if any.
-func runSetup(sid, device string) error {
+func runSetup(sid, device string, repair bool) error {
 	changed := false
 	info := detectAPO()
-	if !info.Found {
+	if !info.Found || oldEngine(info.InstallDir) {
+		repair = repair || info.Found // an old one may never have worked on this device
 		if err := installEngine(); err != nil {
 			return err
 		}
 		info, changed = detectAPO(), true
+		log.Println("installed Equalizer APO", engineVersion)
 	}
 	if err := grantConfigWrite(info.ConfigDir, sid); err != nil {
 		return fmt.Errorf("granting access to %s: %w", info.ConfigDir, err)
@@ -746,7 +840,7 @@ func runSetup(sid, device string) error {
 			}
 		}
 	}
-	if device != "" && !deviceAttached(device) {
+	if device != "" && (repair || !deviceAttached(device)) {
 		return attachDevice(device, info.InstallDir) // restarts the audio service
 	}
 	if changed && restartAudio() != nil {
@@ -767,6 +861,7 @@ func removeSetup(sid string, engineToo bool) error {
 		removeOrDefer(filepath.Join(dir, e.Name()))
 	}
 	removeOrDefer(dir)
+	_ = os.Remove(setupLog(info.InstallDir))
 	if engineToo {
 		return removeEngine()
 	}
@@ -774,6 +869,18 @@ func removeSetup(sid string, engineToo bool) error {
 }
 
 // ---------- HTTP ----------
+
+// knownDevice returns id if it is a device of this PC, or nothing.
+func (a *App) knownDevice(id string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, d := range a.devices {
+		if d.ID == id {
+			return id
+		}
+	}
+	return ""
+}
 
 func newToken() string {
 	b := make([]byte, 16)
@@ -813,12 +920,16 @@ func (a *App) routes(token string) http.Handler {
 		if a.state.Sound.AutoPreamp {
 			pre = autoPreamp(a.state.Sound)
 		}
+		ask := a.askLocked()
+		if ask != nil && slices.Contains(a.state.SkipDevices, ask.Device.ID) {
+			ask = nil
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version": a.version, "state": a.state, "presets": presets, "apo": a.apo,
 			"effectivePreamp": pre, "error": strings.TrimSpace(a.lastError + " " + a.saveError + " " + a.notice), "appVersion": appVersion,
 			"config":     buildConfig(a.state, a.apo),
 			"needsSetup": a.needsSetupLocked(), "install": a.install, "unsupported": unsupportedPC(),
-			"device": a.device, "askDevice": a.device.ID != "" && !a.device.Attached && !slices.Contains(a.state.SkipDevices, a.device.ID),
+			"device": a.device, "devices": a.devices, "ask": ask,
 			"autoReason": a.autoReason, "autostart": autostartEnabled(),
 		})
 	}
@@ -996,10 +1107,37 @@ func (a *App) routes(token string) http.Handler {
 		snapshot(w)
 	})
 	api("/api/setup", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.setup(); err != nil {
+		var body struct {
+			Device string
+			Repair bool
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := a.setup(a.knownDevice(body.Device), body.Repair); err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		snapshot(w)
+	})
+	api("/api/device/off", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Device string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		id := a.knownDevice(body.Device)
+		if id == "" {
+			http.Error(w, "That device isn't connected any more.", 400)
+			return
+		}
+		if err := a.turnOff(id); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		snapshot(w)
+	})
+	api("/api/recheck/done", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		a.state.Recheck = nil
+		a.version++
+		a.saveLocked()
+		a.mu.Unlock()
 		snapshot(w)
 	})
 	// The one Install button: Equalizer APO, the device, and Tonebench itself.
@@ -1007,10 +1145,10 @@ func (a *App) routes(token string) http.Handler {
 		var body struct{ Autostart, AutoSwitch bool }
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		a.mu.Lock()
-		need, copyNeeded := a.needsSetupLocked() || !a.device.Attached && a.device.ID != "", a.install
+		need, copyNeeded := a.needsSetupLocked() || a.askLocked() != nil, a.install
 		a.mu.Unlock()
 		if need {
-			if err := a.setup(); err != nil {
+			if err := a.setup("", false); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
@@ -1037,7 +1175,9 @@ func (a *App) routes(token string) http.Handler {
 	})
 	api("/api/device/skip", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		a.state.SkipDevices = append(a.state.SkipDevices, a.device.ID)
+		if ask := a.askLocked(); ask != nil {
+			a.state.SkipDevices = append(a.state.SkipDevices, ask.Device.ID)
+		}
 		a.version++
 		a.saveLocked()
 		a.mu.Unlock()
@@ -1153,6 +1293,24 @@ func (a *App) routes(token string) http.Handler {
 	return mux
 }
 
+// helper runs an admin step. What it did goes to a log next to Equalizer APO, in a
+// folder only admins can change.
+func helper(step func() error) int {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	err := step()
+	log.Println("result:", err)
+	if info := detectAPO(); info.Found {
+		path := setupLog(info.InstallDir)
+		old, _ := os.ReadFile(path)
+		if len(old) > 64<<10 {
+			old = nil
+		}
+		_ = os.WriteFile(path, append(old, out.Bytes()...), 0644)
+	}
+	return exitCode(err)
+}
+
 func main() {
 	mode, rest, yes := "", []string{}, false
 	for _, arg := range os.Args[1:] {
@@ -1173,7 +1331,9 @@ func main() {
 	}
 	switch mode { // the admin helper: see runElevated
 	case "--setup":
-		os.Exit(exitCode(runSetup(arg(0), arg(1))))
+		os.Exit(helper(func() error { return runSetup(arg(0), arg(1), arg(2) == "repair") }))
+	case "--detach":
+		os.Exit(helper(func() error { return detachDevice(arg(1)) }))
 	case "--remove-setup":
 		os.Exit(exitCode(removeSetup(arg(0), arg(1) == "engine")))
 	}
@@ -1208,6 +1368,7 @@ func main() {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	_ = os.Rename(filepath.Join(dataDir, "tonebench.log"), filepath.Join(dataDir, "tonebench.old.log"))
 	if lf, err := os.OpenFile(filepath.Join(dataDir, "tonebench.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644); err == nil {
 		log.SetOutput(lf)
 	}
@@ -1230,8 +1391,12 @@ func main() {
 	a := &App{dataDir: dataDir, lastPing: time.Now(), install: installing}
 	a.load()
 	a.refreshAPO()
-	a.device = currentDevice()
+	devs := playbackDevices()
 	a.mu.Lock()
+	if rc := a.state.Recheck; rc != nil && abs64(rc.Boot-bootTime()) > 120 {
+		a.state.Recheck = nil // Windows has restarted since
+	}
+	a.setDevicesLocked(devs)
 	a.applyLocked()
 	a.mu.Unlock()
 
@@ -1282,4 +1447,11 @@ func (a *App) quitIfClosed() {
 			return
 		}
 	}
+}
+
+func abs64(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
 }

@@ -274,7 +274,14 @@ func removeOrDefer(path string) {
 	}
 }
 
-func runSetupElevated(device string) error { return runElevated("--setup", device) }
+func runSetupElevated(device string, repair bool) error {
+	if repair && device != "" {
+		device += " repair"
+	}
+	return runElevated("--setup", device)
+}
+
+func runDetachElevated(device string) error { return runElevated("--detach", device) }
 
 // runElevated runs this exe again through a Windows admin prompt and waits. The
 // current user's SID goes along, because the admin who approves may be someone else.
@@ -304,10 +311,11 @@ func runElevated(mode, extra string) error {
 func openDeviceSelector(installDir string) error {
 	exe := filepath.Join(installDir, "DeviceSelector.exe")
 	if _, err := os.Stat(exe); err != nil {
-		return errors.New("DeviceSelector.exe not found in " + installDir)
+		return errors.New("Equalizer APO on this PC is an older version. Run setup to update it.")
 	}
-	cmd := hidden(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Start-Process -FilePath $env:TB_EXE`))
-	cmd.Env = append(os.Environ(), "TB_EXE="+exe)
+	cmd := hidden(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `Start-Process -FilePath $env:TB_EXE -WorkingDirectory $env:TB_DIR`))
+	// It only finds its own files when started from its own folder.
+	cmd.Env = append(os.Environ(), "TB_EXE="+exe, "TB_DIR="+installDir)
 	return cmd.Start()
 }
 
@@ -1008,7 +1016,7 @@ func uninstall(dataDir string, yes bool) {
 	_ = os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Tonebench.lnk`))
 	procRegDeleteTreeW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(uninstallKey))))
 	if keepPresets {
-		for _, n := range []string{"webview", "session", "tonebench.log"} {
+		for _, n := range []string{"webview", "session", "tonebench.log", "tonebench.old.log"} {
 			_ = os.RemoveAll(filepath.Join(dataDir, n))
 		}
 	} else {

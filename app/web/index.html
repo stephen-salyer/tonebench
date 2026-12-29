@@ -133,6 +133,10 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 .addrow input{height:44px;border-radius:14px}
 .note{font-size:13.5px;margin:8px 0 0}
 .dlg .note{margin:14px 0 0}
+#devList{margin:4px 0}
+#devList .switchrow{border-top:1px solid var(--line)}
+#devList .link{font-size:14px;white-space:nowrap}
+#devList.busy{opacity:.55}
 .share-opts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .share-opt{text-align:left;border:1px solid var(--edge);background:none;border-radius:18px;padding:14px 16px}
 .share-opt:hover{background:var(--raised)}
@@ -172,8 +176,12 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <button id="linkKeep" class="alt">Keep both</button><button id="linkOnly">Use only Tonebench</button>
 </div>
 <div class="banner" id="deviceBanner" hidden>
-  <p>Sound is playing through <b id="deviceName"></b>, where Tonebench isn't on yet.</p>
+  <p id="deviceText"></p>
   <button id="deviceSkip" class="alt">Not now</button><button id="deviceOn">Turn on</button>
+</div>
+<div class="banner" id="recheckBanner" hidden>
+  <p id="recheckText"></p>
+  <button id="recheckDone">Got it</button>
 </div>
 <div class="banner err" id="errBanner" hidden><p id="errText"></p></div>
 
@@ -309,6 +317,15 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <p class="note">Closing the window keeps Tonebench running in the tray. To quit, right-click the tray icon and choose Quit Tonebench.</p>
   <p class="note">To update, run the new Tonebench.exe from wherever you downloaded it. It closes this version, replaces it and keeps your presets and settings. To uninstall, use Windows Settings, then Apps.</p>
   <div class="actions"><button class="btn main" id="setDone">Done</button></div>
+</div></dialog>
+
+<dialog id="devDlg"><div class="dlg">
+  <h3>Devices</h3>
+  <p>Turn Tonebench on for the headphones and speakers you listen on. Windows asks for permission, and sound pauses for a few seconds.</p>
+  <div id="devList"></div>
+  <p class="inErr" id="devErr" role="alert" hidden></p>
+  <p class="note" id="devNote" hidden>A program such as Razer Synapse, SteelSeries Sonar or Voicemeeter made some of these. It passes the sound on to your real headphones, so turn Tonebench on for those only. If the program has its own EQ, use that one or Tonebench's, not both.</p>
+  <div class="actions"><button class="link" id="devApo" title="For microphones and special cases">Equalizer APO's Device Selector</button><span style="flex:1"></span><button class="btn main" id="devDone">Done</button></div>
 </div></dialog>
 
 <dialog id="hkDlg"><div class="dlg">
@@ -587,7 +604,8 @@ function renderInstall(){
     ? `Tonebench uses the Equalizer APO you already have${S.device.attached?"":dev}. Your settings there are kept.`
     : `This also installs Equalizer APO, the free sound engine Tonebench runs on${dev}.`;
   $("inGo").textContent=S.install?"Install":"Set up";
-  $("inNote").textContent = a.found ? "Windows will ask for permission. Sound pauses for a few seconds."
+  $("inNote").textContent = a.found && !a.old ? "Windows will ask for permission. Sound pauses for a few seconds."
+    : a.old ? "Updates the Equalizer APO on this PC (12 MB, from its official page) and keeps its settings. Windows will ask for permission, and sound pauses for a few seconds."
     : "Downloads 12 MB from Equalizer APO's official page. Windows will ask for permission, and sound pauses for a few seconds. You can uninstall everything in Windows Settings.";
   if(S.unsupported){ $("inGo").disabled=true; inError("Tonebench needs a PC with an Intel or AMD processor. This one has an ARM processor."); }
 }
@@ -599,14 +617,62 @@ $("inGo").onclick=async()=>{
   catch(e){ inError(e.message.trim()||"Setup didn't finish."); b.textContent="Try again"; try{ S=await api("/api/state"); version=S.version; }catch(_){} }
   finally{ b.disabled=false; b.classList.remove("busy"); $("inChoices").inert=false; if(!$("installDlg").open) b.textContent=was; }
 };
-async function runSetup(btn,label,done){
+async function runSetup(btn,label,done,body){
   btn.disabled=true; const was=btn.textContent; btn.textContent=label;
-  try{ adopt(await api("/api/setup",{})); toast(done); }catch(e){ alert(e.message.trim()); }
+  try{ adopt(await api("/api/setup",body||{})); toast(done); }catch(e){ alert(e.message.trim()); }
   finally{ btn.disabled=false; btn.textContent=was; }
 }
 $("setupBtn").onclick=()=>runSetup($("setupBtn"),"Waiting for Windows…","Setup complete");
-$("deviceOn").onclick=()=>{ const n=S.device.name; runSetup($("deviceOn"),"Waiting for Windows…","On for "+n); };
+$("deviceOn").onclick=async()=>{
+  const k=S.ask; if(!k) return;
+  if(k.kind==="choose"){ openDevices(); return; }
+  if(k.kind==="double"){ openDevices(); return; }
+  runSetup($("deviceOn"),"Waiting for Windows…","On for "+k.device.name,{device:k.device.id});
+};
 $("deviceSkip").onclick=async()=>adopt(await api("/api/device/skip",{}));
+$("recheckDone").onclick=async()=>adopt(await api("/api/recheck/done",{}));
+function renderAsk(show){
+  const k=S.ask; $("deviceBanner").hidden=!show||!k; if(!k) return;
+  const n=`<b>${esc(k.device.name)}</b>`, from=`<b>${esc(k.from)}</b>`;
+  $("deviceText").innerHTML={
+    on: k.from ? `Another program passes sound through ${from} on to ${n}. Tonebench isn't on there yet.` : `Sound is playing through ${n}, where Tonebench isn't on yet.`,
+    lost: `Tonebench was turned off for ${n}, probably by a driver or Windows update.`,
+    choose: `Sound goes through ${from} first, which belongs to another program. Choose the headphones or speakers you listen on.`,
+    double: `Tonebench is on for ${n} and for your real headphones, so the EQ may be applied twice.`
+  }[k.kind];
+  if(!$("deviceOn").disabled) $("deviceOn").textContent={on:"Turn on",lost:"Turn back on",choose:"Choose",double:"Open devices"}[k.kind];
+}
+function renderRecheck(show){
+  const r=S.state.recheck; $("recheckBanner").hidden=!show||!r; if(!r) return;
+  $("recheckText").innerHTML = r.failed
+    ? `<b>Restart Windows once when it suits you.</b> Tonebench is set up for ${esc(r.device)}, but Windows couldn't restart its sound service.`
+    : `Tonebench is on for <b>${esc(r.device)}</b>, but Windows didn't confirm that it's running. If you hear the EQ change, all is well. If not, restart Windows once.`;
+}
+
+// ---------- devices ----------
+let devBusy=false;
+function openDevices(){ devError(""); renderDevices(); if(!$("devDlg").open) $("devDlg").showModal(); }
+function devError(t){ $("devErr").textContent=t; $("devErr").hidden=!t; }
+function renderDevices(){
+  const box=$("devList"), list=S.devices||[]; box.innerHTML="";
+  if(!list.length) box.innerHTML=`<p class="note" style="margin:0">Windows shows no headphones or speakers. Connect them and they'll appear here.</p>`;
+  for(const d of list){
+    const el=document.createElement("div"); el.className="switchrow";
+    const about=[d.current?"Playing now":"", d.virtual?"Made by another program":""].filter(Boolean).join(", ");
+    el.innerHTML=`<div><b>${esc(d.name)}</b><small>${about}</small></div>`+(d.attached?`<button class="link" title="Checks that the EQ runs here, and repairs it if it doesn't">Repair</button>`:"")+`<input type="checkbox" class="tog"${d.attached?" checked":""} aria-label="Tonebench on for ${esc(d.name)}">`;
+    el.querySelector("input").onchange=e=>changeDevice(e.target.checked?"/api/setup":"/api/device/off",{device:d.id},e.target.checked?"On for "+d.name:"Off for "+d.name);
+    const b=el.querySelector("button"); if(b) b.onclick=()=>changeDevice("/api/setup",{device:d.id,repair:true},"Checked "+d.name);
+    box.append(el);
+  }
+  box.inert=devBusy; box.classList.toggle("busy",devBusy);
+  $("devNote").hidden=!list.some(d=>d.virtual);
+}
+async function changeDevice(path,body,done){
+  devBusy=true; devError(""); $("devList").inert=true; $("devList").classList.add("busy"); toast("Waiting for Windows…");
+  try{ const snap=await api(path,body); devBusy=false; adopt(snap); if(!snap.state.recheck) toast(done); else $("devDlg").close(); }
+  catch(e){ devError(e.message.trim()||"That didn't work. Try again."); try{ S=await api("/api/state"); version=S.version; }catch(_){} }
+  finally{ devBusy=false; renderDevices(); }
+}
 $("linkKeep").onclick=async()=>{ adopt(await api("/api/link",{keep:true})); toast("Tonebench now runs after your other settings"); };
 $("linkOnly").onclick=async()=>{ adopt(await api("/api/link",{keep:false})); toast("Using only Tonebench"); };
 
@@ -624,11 +690,14 @@ function renderStatus(){
   const first=S.install||!a.found||!S.state.welcomed;
   const taken=!first&&a.found&&a.writable&&!S.needsSetup&&enabled&&a.link==="taken";
   $("setupBanner").hidden=first||!S.needsSetup;
-  $("setupText").innerHTML = a.writable
+  $("setupText").innerHTML = a.old
+    ? "<b>Update Equalizer APO.</b> This PC has an older version that Tonebench can't check. Setup downloads the current one and keeps your settings and devices. Windows will ask you to approve this."
+    : a.writable
     ? "<b>Run setup again.</b> This version updates the compressor and tightens who can change Equalizer APO's settings. Windows will ask you to approve this."
     : "<b>One-time setup.</b> Tonebench needs permission to change Equalizer APO's settings and to install its compressor. Windows will ask you to approve this once.";
   $("linkBanner").hidden=!taken;
-  $("deviceBanner").hidden=first||S.needsSetup||taken||!S.askDevice; $("deviceName").textContent=S.device.name;
+  renderAsk(!first&&!S.needsSetup&&!taken); renderRecheck(!first);
+  if($("devDlg").open&&!devBusy) renderDevices();
   if(first && !$("installDlg").open){ renderInstall(); $("installDlg").showModal(); $("inGo").focus(); }
   $("errBanner").hidden=!S.error; $("errText").textContent=S.error||"";
   const ok=!first&&a.writable&&!taken;
@@ -794,7 +863,9 @@ $("configBtn").onclick=async ()=>{ await flush(); S=await api("/api/state"); ver
   $("cfgText").textContent=S.config; $("cfgDlg").showModal(); };
 $("cfgDone").onclick=()=>$("cfgDlg").close();
 $("restoreBtn").onclick=async ()=>{ if(!confirm("Take Tonebench out of Equalizer APO and put back the settings you had before? Tonebench will switch off.")) return; adopt(await api("/api/restore",{})); $("cfgDlg").close(); toast("Original config restored"); };
-$("devicesBtn").onclick=async ()=>{ const r=await api("/api/devices",{}); toast(r.error||"Opening Equalizer APO Device Selector"); };
+$("devicesBtn").onclick=async ()=>{ S=await api("/api/state"); version=S.version; openDevices(); };
+$("devDone").onclick=()=>$("devDlg").close();
+$("devApo").onclick=async ()=>{ const r=await api("/api/devices",{}); if(r.error) devError(r.error); else toast("Opening Device Selector…"); };
 
 
 (async ()=>{

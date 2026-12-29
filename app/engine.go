@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,7 +37,9 @@ const (
 	errEngine
 	errDevice
 	errUnsupported
-	needsRestart setupError = 10 // worked, but the audio service wouldn't restart
+	// These two aren't failures: Tonebench is on for the device.
+	needsRestart setupError = 10 // but the audio service wouldn't restart
+	unconfirmed  setupError = 11 // but Windows didn't show that it runs
 )
 
 func (e setupError) Error() string {
@@ -50,7 +53,7 @@ func (e setupError) Error() string {
 	case errEngine:
 		return "Equalizer APO's installer didn't finish. Restart Windows and try again."
 	case errDevice:
-		return "Couldn't turn on Tonebench for your headphones. Open Devices at the bottom, select them there and press OK."
+		return "Couldn't change that device. Open Devices at the bottom to try again, or pick another device there."
 	case errUnsupported:
 		return "Tonebench needs a PC with an Intel or AMD processor. This one has an ARM processor."
 	}
@@ -119,6 +122,70 @@ type Device struct {
 	ID       string `json:"id"` // {guid}
 	Name     string `json:"name"`
 	Attached bool   `json:"attached"`
+	Current  bool   `json:"current"`
+	Virtual  bool   `json:"virtual"` // made by a program, such as SteelSeries Sonar
+}
+
+// Ask is a question about devices for the window to show.
+type Ask struct {
+	Kind   string `json:"kind"`   // on, lost, choose or double
+	Device Device `json:"device"` // what to turn on, or off for "double"
+	From   string `json:"from"`   // the program's device that sound goes through first
+}
+
+// whatToAsk decides whether something about the devices needs attention.
+//
+// Programs for Razer, SteelSeries and other headsets often add a device of their
+// own. Windows plays to that one, and the program sends the sound on to the real
+// headphones. Tonebench belongs on the real ones: it then covers everything, and
+// only once.
+func whatToAsk(devs []Device, wasOn func(id string) bool) *Ask {
+	var cur *Device
+	var real []Device
+	realOn := false
+	for i, d := range devs {
+		if d.Current {
+			cur = &devs[i]
+		} else if !d.Virtual {
+			real = append(real, d)
+			realOn = realOn || d.Attached
+		}
+	}
+	switch {
+	case cur == nil:
+		return nil
+	case !cur.Virtual || len(real) == 0:
+		if cur.Attached {
+			return nil
+		}
+		if wasOn(cur.ID) {
+			return &Ask{Kind: "lost", Device: *cur}
+		}
+		return &Ask{Kind: "on", Device: *cur}
+	case cur.Attached && realOn:
+		return &Ask{Kind: "double", Device: *cur}
+	case cur.Attached || realOn:
+		return nil
+	case len(real) == 1:
+		return &Ask{Kind: "on", Device: real[0], From: cur.Name}
+	}
+	return &Ask{Kind: "choose", Device: *cur, From: cur.Name}
+}
+
+// looksVirtual tells a device made by software from real hardware. bus is how
+// Windows found it.
+func looksVirtual(bus, name string) bool {
+	switch strings.ToUpper(bus) {
+	case "ROOT", "SWD":
+		return true
+	}
+	name = strings.ToLower(name)
+	for _, n := range []string{"virtual", "sonar", "voicemeeter", "thx spatial"} {
+		if strings.Contains(name, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // Names Windows and Equalizer APO use in the registry.
@@ -139,6 +206,32 @@ const (
 )
 
 var fxSlots = []string{fxLFX, fxGFX, fxSFX, fxMFX, fxEFX}
+
+// originalFx is what a device had before Equalizer APO, from that program's record.
+func originalFx(fx, record map[string]string) (map[string]string, bool) {
+	if !isAttached(fx) {
+		return fx, true
+	}
+	out, exists := map[string]string{}, true
+	for k, v := range fx {
+		if !slices.Contains(fxSlots, k) {
+			out[k] = v
+		}
+	}
+	for _, k := range fxSlots {
+		switch v := record[k]; v {
+		case "", "!VALUE":
+		case "!KEY":
+			exists = false
+		default:
+			out[k] = v
+		}
+	}
+	if !exists {
+		return map[string]string{}, false
+	}
+	return out, true
+}
 
 func isAttached(fx map[string]string) bool {
 	for _, s := range fxSlots {

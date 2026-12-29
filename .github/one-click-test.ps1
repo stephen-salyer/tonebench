@@ -49,7 +49,9 @@ Check (Test-Path "$apo\EqualizerAPO.dll") 'Equalizer APO installed'
 Check (-not (Get-Process DeviceSelector, EqualizerAPO -ErrorAction Ignore)) 'no other windows left open'
 Check ($r.device.attached) 'turned on for the headphones'
 "stages used: $((Get-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$($r.device.id)\FxProperties" | ForEach-Object { $k = $_; $k.GetValueNames() | Where-Object { "$($k.GetValue($_))" -match 'EACD2258|EC1CC9CE' } }) -join ' ')"
-Check (-not $r.error) "no restart of Windows needed $($r.error)"
+Check (-not $r.error -and -not $r.state.recheck) "no restart of Windows needed $($r.error)"
+$r.devices | ForEach-Object { "device: $($_.name), playing $($_.current), on $($_.attached), virtual $($_.virtual)" }
+Get-Content "$apo\Tonebench-setup.log"
 Check (-not (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').DeviceTestPipeName) 'test switched off again'
 Check (-not $r.needsSetup -and $r.apo.link -eq 'ok') 'nothing left to set up'
 Check ($r.autostart -and (Test-Path "$app\Tonebench.exe")) 'Tonebench installed, starts with Windows as chosen'
@@ -67,6 +69,26 @@ $comp = Level 1000
 Check ([Math]::Abs(($comp - $flat) + 21) -lt 2) "compressor turns a loud tone down by 21 dB (measured $([Math]::Round($comp - $flat, 1)))"
 Ask '/api/preset/apply' '{"name":"Flat"}' | Out-Null; Start-Sleep 2
 Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'and Flat puts it back'
+
+# Devices
+$id = $r.device.id
+$r = Ask '/api/device/off' (@{ device = $id } | ConvertTo-Json)
+Check (-not $r.device.attached -and -not $r.ask) 'a device can be turned off, without being asked about it again'
+Sound @(@{ on = $true; type = 'PK'; freq = 1000; gain = -12; q = 1 }) $false
+Check ([Math]::Abs((Level 1000) - $flat) -lt 1) 'and its sound is untouched'
+$r = Ask '/api/setup' (@{ device = $id } | ConvertTo-Json)
+Check ($r.device.attached -and -not $r.state.recheck) 'and on again'
+Check ([Math]::Abs((Level 1000) - $flat + 12) -lt 1) 'with the EQ'
+$r = Ask '/api/setup' (@{ device = $id; repair = $true } | ConvertTo-Json)
+Check ($r.device.attached -and -not $r.state.recheck) 'repair'
+Check ([Math]::Abs((Level 1000) - $flat + 12) -lt 1) 'keeps the EQ working'
+$e = (Ask '/api/devices' '{}').error; Start-Sleep 6
+$w = Get-Process DeviceSelector -ErrorAction Ignore
+Check (-not $e -and "$($w.MainWindowTitle)" -match 'Device Selector') "Device Selector opens (window '$($w.MainWindowTitle)') $e"
+$w | Stop-Process -Force
+Start-Process "$apo\DeviceSelector.exe" -WorkingDirectory $env:TEMP; Start-Sleep 5
+"started from another folder, its window is '$((Get-Process DeviceSelector -ErrorAction Ignore).MainWindowTitle)'"
+Get-Process DeviceSelector -ErrorAction Ignore | Stop-Process -Force
 
 Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes'
 for ($i = 0; $i -lt 90 -and (Get-Process Tonebench -ErrorAction Ignore); $i++) { Start-Sleep 1 }

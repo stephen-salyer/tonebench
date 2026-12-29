@@ -64,7 +64,7 @@ Go to Windows **Settings > Apps > Installed apps > Tonebench > Uninstall**. This
 
 ## Privacy
 
-Tonebench collects nothing. It goes online only to download Equalizer APO, when you click Install and don't have it yet. See [PRIVACY.md](PRIVACY.md).
+Tonebench collects nothing. It goes online only to download Equalizer APO, when you run setup without it or with an old version. See [PRIVACY.md](PRIVACY.md).
 
 ## Code signing policy
 

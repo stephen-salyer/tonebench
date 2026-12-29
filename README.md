@@ -24,7 +24,13 @@ You need 64-bit Windows 10 or 11 and Microsoft Edge, which Windows includes.
 
 That's all. If you don't have Equalizer APO, Tonebench downloads it from SourceForge, checks that it is the exact file expected, installs it and turns it on for the headphones or speakers you're using. Sound stops for a few seconds while this happens. A few PCs need a restart afterwards, and Tonebench says so if yours does.
 
-When you switch to other headphones, Tonebench offers to turn itself on for them too.
+When you switch to other headphones, Tonebench offers to turn itself on for them too. **Devices** at the bottom shows all of them.
+
+An Equalizer APO from before version 1.4 is updated during setup. Its settings are kept.
+
+### With Razer Synapse, SteelSeries Sonar, Voicemeeter and similar programs
+
+These often add a sound device of their own, which passes the sound on to your real headphones. Turn Tonebench on for the real headphones, not for the program's device, or the EQ can be applied twice. Tonebench warns you about that. If the program has its own EQ, use that one or Tonebench's, not both.
 
 Until releases are signed, Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**. Each release lists a SHA-256 checksum you can compare first.
 

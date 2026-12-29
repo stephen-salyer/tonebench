@@ -658,7 +658,7 @@ function renderDevices(){
   if(!list.length) box.innerHTML=`<p class="note" style="margin:0">Windows shows no headphones or speakers. Connect them and they'll appear here.</p>`;
   for(const d of list){
     const el=document.createElement("div"); el.className="switchrow";
-    const about=[d.current?"Playing now":"", d.virtual?"Made by another program":""].filter(Boolean).join(", ");
+    const about=[d.current?"Playing now":"", d.virtual?(d.current?"made by another program":"Made by another program"):""].filter(Boolean).join(", ");
     el.innerHTML=`<div><b>${esc(d.name)}</b><small>${about}</small></div>`+(d.attached?`<button class="link" title="Checks that the EQ runs here, and repairs it if it doesn't">Repair</button>`:"")+`<input type="checkbox" class="tog"${d.attached?" checked":""} aria-label="Tonebench on for ${esc(d.name)}">`;
     el.querySelector("input").onchange=e=>changeDevice(e.target.checked?"/api/setup":"/api/device/off",{device:d.id},e.target.checked?"On for "+d.name:"Off for "+d.name);
     const b=el.querySelector("button"); if(b) b.onclick=()=>changeDevice("/api/setup",{device:d.id,repair:true},"Checked "+d.name);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+- Fixed: with an Equalizer APO from before version 1.4, Tonebench kept asking for a restart and Devices said DeviceSelector.exe was not found. Setup now updates Equalizer APO and keeps its settings
+- Fixed: the Devices button started Equalizer APO's Device Selector in a way that kept it from opening
+- Devices is now a list in Tonebench: turn it on, off or repair it for each device
+- Works with devices added by Razer, SteelSeries Sonar, Voicemeeter and similar programs, and warns if the EQ could be applied twice
+- Asks for a restart only when one may help, and at most once
+
 ## 2.0.0-beta.2
 
 - One-click install: Tonebench now gets Equalizer APO, installs it and turns it on for your headphones, with one Windows prompt

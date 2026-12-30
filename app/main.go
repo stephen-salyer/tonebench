@@ -93,24 +93,25 @@ type Rule struct {
 }
 
 type State struct {
-	Enabled     bool     `json:"enabled"`
-	Active      string   `json:"active"` // preset name last applied ("" = custom)
-	Sound       Sound    `json:"sound"`
-	Hotkeys     []string `json:"hotkeys"` // preset names for Ctrl+Alt+1..9
-	AutoSwitch  bool     `json:"autoSwitch"`
-	Rules       []Rule   `json:"rules"`
-	Fallback    string   `json:"fallback"` // preset when no rule matches; "" = leave as is
-	Theme       string   `json:"theme"`    // color choice: forest (also ""), midnight, ember
-	Initialized bool     `json:"initialized"`
-	Welcomed    bool     `json:"welcomed"`    // first-run questions answered
-	SetupRev    int      `json:"setupRev"`    // last admin setup that finished
-	OwnEngine   bool     `json:"ownEngine"`   // Tonebench installed Equalizer APO
-	SkipDevices []string `json:"skipDevices"` // devices the user said "not now" to, or turned off
-	OnDevices   []string `json:"onDevices"`   // devices Tonebench has been on for
-	Recheck     *Recheck `json:"recheck"`     // a device where it may need a restart
-	Mix         []MixApp `json:"mix"`         // programs with their own volume or preset
-	MixUsed     bool     `json:"mixUsed"`     // the mixer has been in use, and may have volumes to give back
-	Schema      int      `json:"schema"`
+	Enabled       bool     `json:"enabled"`
+	Active        string   `json:"active"` // preset name last applied ("" = custom)
+	Sound         Sound    `json:"sound"`
+	Hotkeys       []string `json:"hotkeys"` // preset names for Ctrl+Alt+1..9
+	AutoSwitch    bool     `json:"autoSwitch"`
+	Rules         []Rule   `json:"rules"`
+	Fallback      string   `json:"fallback"` // preset when no rule matches; "" = leave as is
+	Theme         string   `json:"theme"`    // color choice: forest (also ""), midnight, ember
+	Initialized   bool     `json:"initialized"`
+	Welcomed      bool     `json:"welcomed"`      // first-run questions answered
+	SetupRev      int      `json:"setupRev"`      // last admin setup that finished
+	OwnEngine     bool     `json:"ownEngine"`     // Tonebench installed Equalizer APO
+	SkipDevices   []string `json:"skipDevices"`   // devices the user said "not now" to, or turned off
+	OnDevices     []string `json:"onDevices"`     // devices Tonebench has been on for
+	Recheck       *Recheck `json:"recheck"`       // a device where it may need a restart
+	Mix           []MixApp `json:"mix"`           // programs with their own volume or preset
+	MixUsed       bool     `json:"mixUsed"`       // the mixer has been in use, and may have volumes to give back
+	NoUpdateCheck bool     `json:"noUpdateCheck"` // don't look for updates by itself
+	Schema        int      `json:"schema"`
 }
 
 // Recheck remembers that Windows may need a restart before a device works. It goes
@@ -139,8 +140,9 @@ type App struct {
 	device    Device   // the one playing now
 	devices   []Device // all that are on
 	mix       *Mixer
-	install   bool // running from a download, not installed yet
-	busy      bool // setup is running
+	update    *Update // a newer version, if there is one
+	install   bool    // running from a download, not installed yet
+	busy      bool    // setup is running
 	lastPing  time.Time
 	window    string // id of the one page allowed to be open; the newest wins
 	lastError string // last action that failed
@@ -729,7 +731,7 @@ func (a *App) autoSwitchTick(fg FgApp) {
 	}
 	key := strings.ToLower(fg.Exe)
 	a.mu.Lock()
-	own := fg.Exe != "" && a.state.Enabled && ownPreset(a.state.Mix, fg.Exe)
+	own := fg.Exe != "" && a.state.Enabled && ownSound(a.state.Mix, fg.Exe)
 	a.mu.Unlock()
 	if own {
 		return // it has a preset of its own, so the main one stays for the rest
@@ -949,7 +951,7 @@ func (a *App) routes(token string) http.Handler {
 			"config":     buildConfig(a.state, a.apo),
 			"needsSetup": a.needsSetupLocked(), "install": a.install, "unsupported": unsupportedPC(),
 			"device": a.device, "devices": a.devices, "ask": ask,
-			"autoReason": a.autoReason, "autostart": autostartEnabled(), "mixLimits": mixLimits(a.state, a.devices),
+			"autoReason": a.autoReason, "autostart": autostartEnabled(), "mixLimits": mixLimits(a.state, a.devices), "update": a.update,
 		})
 	}
 	api("/api/state", func(w http.ResponseWriter, r *http.Request) { snapshot(w) })
@@ -1001,6 +1003,7 @@ func (a *App) routes(token string) http.Handler {
 		var body struct {
 			Name string `json:"name"`
 			Desc string `json:"desc"`
+			App  string `json:"app"` // save the sound of this program instead of the main one
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		name := strings.TrimSpace(body.Name)
@@ -1017,6 +1020,9 @@ func (a *App) routes(token string) http.Handler {
 			}
 		}
 		np := Preset{Name: name, Desc: body.Desc, Sound: a.state.Sound}
+		if s, ok := a.appSoundLocked(body.App); ok {
+			np.Sound = s
+		}
 		replaced := false
 		for i := range a.user {
 			if strings.EqualFold(a.user[i].Name, name) {
@@ -1028,7 +1034,9 @@ func (a *App) routes(token string) http.Handler {
 			a.user = append(a.user, np)
 		}
 		sort.SliceStable(a.user, func(i, j int) bool { return strings.ToLower(a.user[i].Name) < strings.ToLower(a.user[j].Name) })
-		a.state.Active = name
+		if !a.useLocked(body.App, name) {
+			a.state.Active = name
+		}
 		a.applyLocked()
 		a.mu.Unlock()
 		snapshot(w)
@@ -1037,6 +1045,7 @@ func (a *App) routes(token string) http.Handler {
 		var body struct {
 			Name  string `json:"name"`
 			Desc  string `json:"desc"`
+			App   string `json:"app"`
 			Sound Sound  `json:"sound"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1087,7 +1096,9 @@ func (a *App) routes(token string) http.Handler {
 			a.user = append(a.user, np)
 		}
 		sort.SliceStable(a.user, func(i, j int) bool { return strings.ToLower(a.user[i].Name) < strings.ToLower(a.user[j].Name) })
-		a.applyPresetLocked(name)
+		if !a.useLocked(body.App, name) {
+			a.applyPresetLocked(name)
+		}
 		a.state.Enabled = true
 		a.autoReason = ""
 		a.applyLocked()
@@ -1245,10 +1256,11 @@ func (a *App) routes(token string) http.Handler {
 	})
 	api("/api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Autostart  *bool   `json:"autostart"`
-			AutoSwitch *bool   `json:"autoSwitch"`
-			Fallback   *string `json:"fallback"`
-			Theme      *string `json:"theme"`
+			Autostart   *bool   `json:"autostart"`
+			AutoSwitch  *bool   `json:"autoSwitch"`
+			Fallback    *string `json:"fallback"`
+			Theme       *string `json:"theme"`
+			UpdateCheck *bool   `json:"updateCheck"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body.Autostart != nil {
@@ -1260,6 +1272,13 @@ func (a *App) routes(token string) http.Handler {
 		}
 		if body.AutoSwitch != nil {
 			a.setAutoSwitch(*body.AutoSwitch)
+		}
+		if body.UpdateCheck != nil {
+			a.mu.Lock()
+			a.state.NoUpdateCheck = !*body.UpdateCheck
+			a.version++
+			a.saveLocked()
+			a.mu.Unlock()
 		}
 		if body.Theme != nil {
 			a.mu.Lock()
@@ -1275,6 +1294,20 @@ func (a *App) routes(token string) http.Handler {
 			a.version++
 			a.saveLocked()
 			a.mu.Unlock()
+		}
+		snapshot(w)
+	})
+	api("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.checkUpdate(); err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		snapshot(w)
+	})
+	api("/api/update/install", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.installUpdate(); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
 		}
 		snapshot(w)
 	})
@@ -1467,6 +1500,8 @@ func main() {
 	initUI("http://"+addr+"/#"+token, dataDir)
 	closeWindows() // left over from a version that was force-closed
 	go a.runAutoSwitch()
+	go a.watchUpdates()
+	go cleanUpdate()
 
 	if os.Getenv("TONEBENCH_NO_WINDOW") != "" {
 		select {}

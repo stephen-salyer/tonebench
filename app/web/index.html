@@ -28,6 +28,24 @@ button{cursor:pointer}
 
 header{display:flex;align-items:center;gap:10px;padding:26px 40px 10px;font-size:18px;font-weight:700}
 header svg{width:26px;height:26px}
+header>span{margin-right:26px}
+#who{display:flex;gap:4px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none;margin:-8px 0}
+#who button{border:0;background:none;text-align:left;padding:7px 16px 8px;border-radius:14px;color:var(--muted);font-weight:500;font-size:16px;line-height:1.25;max-width:190px;flex:0 0 auto}
+#who button:hover{color:var(--ink)}
+#who button:focus-visible{outline-offset:-2px}
+#who button[aria-pressed=true]{background:var(--raised);color:var(--ink)}
+#who b{display:block;font-weight:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#who small{display:block;font-size:13px;font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#who .own small{color:var(--accent)}
+#who .gone b{opacity:.55}
+#who p{margin:0;align-self:center;font-size:14px;font-weight:400;color:var(--muted);padding-left:8px}
+.volrow{display:flex;justify-content:space-between}
+.volrow label{color:var(--muted)}
+.hint{margin:10px 0 0;font-size:13.5px;color:var(--muted)}
+.hint.bad{color:var(--warn)}
+footer #ver.new{background:var(--accent);color:var(--deep);font-weight:700;border-radius:15px;padding:5px 14px}
+#updNotes{margin:0;padding-left:20px;max-height:46vh;overflow-y:auto}
+#updNotes li{margin:0 0 8px}
 .banner{margin:4px 40px;padding:12px 12px 12px 20px;border-radius:16px;background:var(--ink);color:var(--deep);display:flex;gap:16px;align-items:center}
 .banner p{margin:0;flex:1}
 .banner .alt{background:none;color:var(--deep);border:1px solid var(--deep)}
@@ -66,6 +84,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:262px minmax(0,1fr) 
 .side{align-self:center;max-height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:20px;padding:4px}
 #why{color:var(--muted)}
 #desc{margin:4px 0 0;font-size:18px;line-height:1.35}
+#kv{margin-bottom:12px}
 .kv{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
 .kv>span:nth-child(odd){color:var(--muted)}
 .kv>span:nth-child(even){text-align:right}
@@ -134,17 +153,6 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 .note{font-size:13.5px;margin:8px 0 0}
 .dlg .note{margin:14px 0 0}
 #devList{margin:4px 0}
-#mixList{margin:6px 0 2px}
-.mixrow{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:2px 18px;align-items:center;border-top:1px solid var(--line);padding:13px 0 11px}
-.mixrow .who{min-width:0}
-.mixrow b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mixrow small{color:var(--muted);font-size:13px}
-.mixrow small.bad{color:var(--warn)}
-.mixrow .vol{grid-column:1/-1;display:grid;grid-template-columns:1fr 54px;gap:14px;align-items:center}
-.mixrow .vol .track{position:relative}
-.mixrow .vol .track::after{content:"";position:absolute;left:50%;top:1px;width:2px;height:5px;margin-left:-1px;border-radius:1px;background:var(--edge);pointer-events:none}
-.mixrow input[type=range]{display:block}
-.mixrow output{text-align:right}
 #devList .switchrow{border-top:1px solid var(--line)}
 #devList .link{font-size:14px;white-space:nowrap}
 #devList.busy{opacity:.55}
@@ -178,7 +186,8 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 <body>
 <header>
   <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 20 C10 20 10 9 16 9 S22 23 28 15" stroke="var(--accent)" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>
-  Tonebench
+  <span>Tonebench</span>
+  <nav id="who" aria-label="What you are changing"></nav>
 </header>
 
 <div class="banner" id="setupBanner" hidden><p id="setupText"></p><button id="setupBtn">Run setup</button></div>
@@ -222,6 +231,12 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 
   <aside class="side">
     <div><div id="why"></div><p id="desc"></p></div>
+    <div id="appBox" hidden>
+      <div class="volrow"><label for="appVol">Volume</label><output id="appVolOut"></output></div>
+      <input type="range" id="appVol" min="0" max="200" step="5">
+      <button class="btn small" id="appReset" style="width:100%;margin-top:10px">Sound like everything else</button>
+      <p class="hint" id="appHint"></p>
+    </div>
     <div id="pointBox">
       <div class="point" id="pointForm">
         <label for="pOn" id="pTitle"></label><input type="checkbox" class="tog" id="pOn">
@@ -233,8 +248,8 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
       <div class="pair" style="margin-top:10px"><button class="btn small" id="addPt">Add point</button><button class="btn small" id="delPt">Remove</button></div>
     </div>
     <div>
-      <div class="kv"><span>Preamp</span><span id="kPre"></span><span>Threshold</span><span id="kThr"></span><span>Ratio</span><span id="kRatio"></span><span>Makeup</span><span id="kMake"></span></div>
-      <button class="btn small" id="levelsBtn" style="width:100%;margin-top:12px">Volume and compressor</button>
+      <div class="kv" id="kv"><span>Preamp</span><span id="kPre"></span><span>Threshold</span><span id="kThr"></span><span>Ratio</span><span id="kRatio"></span><span>Makeup</span><span id="kMake"></span></div>
+      <button class="btn small" id="levelsBtn" style="width:100%">Volume and compressor</button>
     </div>
     <button class="btn" id="saveBtn">Save preset</button>
   </aside>
@@ -245,13 +260,12 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <button class="link" id="importBtn">Import</button>
   <button class="link" id="shareBtn">Share</button>
   <input type="file" id="importFile" accept=".json,.txt,.peace" hidden>
-  <button class="link" id="mixBtn">Mix</button>
-  <button class="link" id="appsBtn">Apps</button>
+  <button class="link" id="appsBtn">Auto switch</button>
   <button class="link" id="hotkeysBtn">Hotkeys</button>
   <button class="link" id="devicesBtn">Devices</button>
   <button class="link" id="configBtn">Config</button>
   <button class="link" id="settingsBtn">Settings</button>
-  <span id="ver"></span>
+  <button class="link" id="ver" title="Look for updates"></button>
 </footer>
 
 <dialog id="installDlg"><div class="dlg">
@@ -259,7 +273,7 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <p id="inText"></p>
   <div id="inChoices">
     <div class="switchrow"><div><b>Start with Windows</b><small>Your hotkeys and app switching work as soon as you sign in.</small></div><input type="checkbox" class="tog" id="wAuto" aria-label="Start with Windows"></div>
-    <div class="switchrow"><div><b>Switch presets by app</b><small>For example, the Overwatch preset turns on when Overwatch is in front.</small></div><input type="checkbox" class="tog" id="wSwitch" checked aria-label="Switch presets by app"></div>
+    <div class="switchrow"><div><b>Auto switch</b><small>Changes the main preset with the window in front, such as the Overwatch preset for Overwatch.</small></div><input type="checkbox" class="tog" id="wSwitch" aria-label="Auto switch"></div>
   </div>
   <p class="inErr" id="inErr" role="alert" hidden></p>
   <div class="actions"><button class="btn main big" id="inGo">Install</button></div>
@@ -295,28 +309,15 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <div class="actions"><button class="btn" type="button" id="saveCancel">Cancel</button><button class="btn main" type="submit">Save preset</button></div>
 </form></dialog>
 
-<dialog id="mixDlg"><div class="dlg">
-  <h3>Mix</h3>
-  <p>Give an app its own volume and EQ. Everything else keeps the preset on the dial<span id="mixMain"></span>.</p>
-  <div id="mixList"></div>
-  <p class="note" id="mixOff" hidden>Sound processing is off, so the mix is off too.</p>
-  <p class="note" id="mixLimit" hidden>The main preset uses a compressor or a cut. On these headphones that part also reaches apps with their own EQ.</p>
-  <p class="note">An app with its own EQ, or above 100%, plays about a twentieth of a second later. That's fine for voice chat and music. For the game itself, use the dial or Apps, which add no delay.</p>
-  <p class="note"><b>Streaming on Discord?</b> Share the game's window, not the whole screen. With the whole screen, friends in the mix can hear their own voices back.</p>
-  <p class="note">While the mix is in use, Tonebench starts with Windows, so that no app is left quiet.</p>
-  <div class="actions"><button class="btn main" id="mixDone">Done</button></div>
-</div></dialog>
-
 <dialog id="appsDlg"><div class="dlg">
-  <h3>Presets by app</h3>
-  <p>Tonebench switches preset when one of these programs is the window in front.</p>
+  <h3>Auto switch</h3>
+  <p>Changes the preset for <b>Everything</b> when one of these programs is the window in front. Apps with their own sound in the top row are left alone.</p>
   <div class="switchrow"><div><b>Switch presets automatically</b></div><input type="checkbox" class="tog" id="autoSw" aria-label="Switch presets automatically"></div>
   <div class="rules" id="rules"></div>
   <div class="addrow"><input type="text" id="ruleExe" placeholder="Program file, e.g. VALORANT-Win64-Shipping.exe" aria-label="Program file name"><button class="btn" id="ruleAdd">Add</button></div>
   <div class="pick" id="pick"></div>
   <div class="switchrow"><div><b>When no rule matches</b><small>For example, when you're in your browser or on the desktop.</small></div>
     <select id="fallback"></select></div>
-  <p class="note">Windows mixes all sound into one stream before it reaches your headphones, so the preset changes for everything at once. To give Discord or Spotify its own EQ while you play, use Mix.</p>
   <div class="actions"><button class="btn main" id="appsDone">Done</button></div>
 </div></dialog>
 
@@ -333,13 +334,22 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 
 <div class="drop" id="drop" hidden><div>Drop the preset file to import it</div></div>
 
+<dialog id="updDlg"><div class="dlg">
+  <h3 id="updTitle"></h3>
+  <p id="updText"></p>
+  <ul id="updNotes"></ul>
+  <p class="inErr" id="updErr" role="alert" hidden></p>
+  <div class="actions"><button class="btn" id="updLater">Not now</button><button class="btn main" id="updGo">Update and restart</button></div>
+</div></dialog>
+
 <dialog id="setDlg"><div class="dlg">
   <h3>Settings</h3>
   <fieldset class="colors" id="colors"><legend>Color</legend></fieldset>
   <div class="switchrow"><div><b>Start with Windows</b><small>Tonebench starts in the tray, by the clock, when you sign in. Your sound settings, hotkeys and app switching work from then on.</small></div>
     <input type="checkbox" class="tog" id="autostart" aria-label="Start with Windows"></div>
-  <p class="note">Closing the window keeps Tonebench running in the tray. To quit, right-click the tray icon and choose Quit Tonebench.</p>
-  <p class="note">To update, run the new Tonebench.exe from wherever you downloaded it. It closes this version, replaces it and keeps your presets and settings. To uninstall, use Windows Settings, then Apps.</p>
+  <p class="note">Closing the window keeps Tonebench running in the tray. To quit, right-click the tray icon and choose Quit Tonebench. While an app has its own sound, Tonebench starts with Windows either way, so that the app is never left quiet. To uninstall, use Windows Settings, then Apps.</p>
+  <div class="switchrow"><div><b>Look for updates</b><small>Asks GitHub once a day whether there is a new version. It never installs one by itself.</small></div>
+    <button class="btn small" id="updCheck">Check now</button><input type="checkbox" class="tog" id="updAuto" aria-label="Look for updates once a day"></div>
   <div class="actions"><button class="btn main" id="setDone">Done</button></div>
 </div></dialog>
 
@@ -379,6 +389,7 @@ const FMIN=10, FMAX=20000, FS=48000;
 const isCut = b => b.type==="HPQ"||b.type==="LPQ";
 
 let S=null, sound=null, enabled=true, active="", base="";
+let who="", mix=[], sounding=[], same=false; // who: the app being changed, "" for everything
 let version=-1, sel=-1, dirtyAt=0, sendTimer=null, dragging=null, gone=false;
 
 async function api(path, body){
@@ -389,10 +400,19 @@ async function api(path, body){
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.remove("show"),1600); }
 function strongest(){ let s=sound.bands.length?0:-1; sound.bands.forEach((b,i)=>{ if(Math.abs(b.gain)>Math.abs(sound.bands[s].gain)) s=i; }); return s; }
 
+const lc=t=>t.toLowerCase(), mixOf=exe=>mix.find(m=>lc(m.exe)===lc(exe));
+function entry(){ // the settings of the app being changed, made when first needed
+  let m=mixOf(who); if(!m) mix.push(m={exe:who,name:nameOf(who),volume:100,preset:""}); return m;
+}
+const nameOf=exe=>mixOf(exe)?.name||sounding.find(a=>lc(a.exe)===lc(exe))?.name||exe.replace(/\.exe$/i,"");
+
 function adopt(snap){
   const first=!sound, was=active;
-  S=snap; version=snap.version; sound=structuredClone(snap.state.sound);
-  enabled=snap.state.enabled; active=snap.state.active;
+  S=snap; version=snap.version; enabled=snap.state.enabled; mix=structuredClone(snap.state.mix||[]);
+  const m=who&&mixOf(who), p=m?.preset&&snap.presets.find(p=>p.name===m.preset);
+  same=!!who&&!p&&!m?.sound;
+  sound=structuredClone(same||!who?snap.state.sound:p?p.sound:m.sound);
+  active=same?"":who?(p?m.preset:""):snap.state.active;
   if(active) base=active;
   if(first||active!==was||sel>=sound.bands.length||sel<0) sel=strongest();
   renderAll();
@@ -587,7 +607,10 @@ function renderPresets(){
   for(const p of S.presets){
     const row=document.createElement("div"), b=document.createElement("button"); row.className="pr"; row.append(b);
     b.textContent=p.name; b.title=p.desc||p.name; b.setAttribute("aria-pressed",String(p.name===active));
-    b.onclick=async()=>{ await flush(); adopt(await api("/api/preset/apply",{name:p.name})); };
+    b.onclick=async()=>{ await flush();
+      if(!who) return adopt(await api("/api/preset/apply",{name:p.name}));
+      const m=entry(); m.preset=p.name; delete m.sound; adopt(await api("/api/mix",{mix}));
+    };
     if(!p.builtIn){
       if(!mine){ mine=true; row.classList.add("first"); }
       const x=document.createElement("button"); x.className="x"; x.setAttribute("aria-label","Delete "+p.name); x.title="Delete "+p.name;
@@ -602,7 +625,7 @@ function renderPresets(){
 $("saveBtn").onclick=()=>{ const own=S.presets.find(p=>p.name===base&&!p.builtIn); $("saveName").value=own?base:""; $("saveDlg").showModal(); $("saveName").select(); };
 $("saveCancel").onclick=()=>$("saveDlg").close();
 $("saveForm").onsubmit=async e=>{ e.preventDefault(); const name=$("saveName").value.trim(); if(!name) return $("saveName").focus();
-  try{ await flush(); adopt(await api("/api/preset/save",{name})); $("saveDlg").close(); toast("Saved "+name); }catch(err){ toast(err.message.trim()); } };
+  try{ await flush(); adopt(await api("/api/preset/save",{name,app:who&&!same?who:""})); $("saveDlg").close(); toast("Saved "+name); }catch(err){ toast(err.message.trim()); } };
 
 // ---------- color ----------
 const THEMES={forest:"Forest",midnight:"Midnight",ember:"Ember"};
@@ -701,12 +724,19 @@ $("linkKeep").onclick=async()=>{ adopt(await api("/api/link",{keep:true})); toas
 $("linkOnly").onclick=async()=>{ adopt(await api("/api/link",{keep:false})); toast("Using only Tonebench"); };
 
 // ---------- power / status ----------
-$("power").onclick=()=>{ enabled=!enabled; send(); renderPower(); renderAbout(); retarget(); };
+$("power").onclick=async()=>{ await flush(); adopt(await api("/api/sound",{sound:S.state.sound,enabled:!enabled,active:S.state.active})); };
 function renderPower(){ $("power").setAttribute("aria-pressed",String(enabled)); $("power").textContent=enabled?"On":"Off"; }
 function renderAbout(){
   const p=S.presets.find(p=>p.name===active), r=S.state.autoSwitch&&S.autoReason;
+  const edited=(base?"Edited from "+base:"Your own settings");
+  if(who){
+    const n=nameOf(who);
+    $("why").textContent = !enabled?"Sound processing is off" : same?"Same as everything else" : active?n+" uses "+active : n+" has its own sound";
+    $("desc").textContent = same ? `Pick a preset or turn the dial to give ${n} its own sound.` : active ? S.presets.find(p=>p.name===active)?.desc||"Your preset" : edited;
+    return;
+  }
   $("why").textContent = !enabled?"Sound processing is off" : !active?"Not saved yet" : r&&!r.startsWith("Paused")?r : "Picked by you";
-  $("desc").textContent = !active ? (base?"Edited from "+base:"Your own settings")+(S.state.autoSwitch?". Switching by app is paused until you save it or pick a preset.":"") : p?.desc||"Your preset";
+  $("desc").textContent = !active ? edited+(S.state.autoSwitch?". Auto switch is paused until you save it or pick a preset.":"") : p?.desc||"Your preset";
 }
 function lost(){ $("stText").textContent="Lost connection to Tonebench"; $("stText").className="bad"; }
 function renderStatus(){
@@ -727,21 +757,25 @@ function renderStatus(){
   const ok=!first&&a.writable&&!taken;
   $("stText").className=ok?"":"bad";
   $("stText").textContent = first?"Not set up yet":!a.writable||(S.needsSetup&&enabled&&a.link!=="ok")?"Waiting for setup":taken?"Not in use yet":enabled?"Live in Equalizer APO":"Bypassed in Equalizer APO";
-  $("ver").textContent=S.appVersion;
-  renderAbout();
+  renderAbout(); renderWho(); renderUpdate();
 }
 function renderAll(){ setTheme(S.state.theme); renderPresets(); renderPower(); renderStatus(); renderPoint(); renderPre(); renderDyn(); retarget(); }
 
 // ---------- sync ----------
 function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
 function changed(){
-  if(active){ active=""; renderPresets(); renderAbout(); }
+  if(active||same){ active=""; same=false; renderPresets(); renderAbout(); renderWho(); }
   dirtyAt=Date.now(); clearTimeout(sendTimer); sendTimer=setTimeout(send,140);
   renderPre();
 }
 async function send(){
   clearTimeout(sendTimer); sendTimer=null;
-  try{ const snap=await api("/api/sound",{sound,enabled,active}); S=snap; version=snap.version; renderStatus(); }catch(e){ lost(); }
+  try{
+    let snap;
+    if(who){ const m=entry(); if(!same){ m.preset=active; if(active) delete m.sound; else m.sound=sound; } snap=await api("/api/mix",{mix}); }
+    else snap=await api("/api/sound",{sound,enabled,active});
+    S=snap; version=snap.version; mix=structuredClone(snap.state.mix||[]); renderStatus();
+  }catch(e){ lost(); }
 }
 async function flush(){ if(sendTimer) await send(); }
 async function poll(){
@@ -771,52 +805,72 @@ $("hotkeysBtn").onclick=()=>{
 };
 $("hkDone").onclick=()=>$("hkDlg").close();
 
-// ---------- mix ----------
-let mix=[], sounding=[], mixTimer=null, mixPoll=null;
-const mixOf=exe=>mix.find(m=>m.exe.toLowerCase()===exe.toLowerCase());
-function mixRows(){ // apps in the mix first, then others that have sound
-  const rows=mix.map(m=>({exe:m.exe,name:m.name}));
-  for(const a of sounding) if(!rows.some(r=>r.exe.toLowerCase()===a.exe.toLowerCase())) rows.push({exe:a.exe,name:a.name});
-  return rows;
-}
-function mixState(exe){
-  const a=sounding.find(a=>a.exe.toLowerCase()===exe.toLowerCase()), m=mixOf(exe);
-  if(a?.failed) return ["Windows doesn't allow its own EQ right now, so it uses the dial","bad"];
-  if(!a) return ["Not running",""];
-  return [(a.playing?"Playing":"Quiet right now")+(a.own&&m?.preset?", own EQ on":""),""];
-}
-function renderMix(full){
-  $("mixMain").textContent=active?`, ${active}`:""; $("mixOff").hidden=enabled; $("mixLimit").hidden=!S.mixLimits;
-  const box=$("mixList"), rows=mixRows(), sig=rows.map(r=>r.exe).join("|");
-  if(!rows.length){ box.dataset.sig=""; box.innerHTML=`<p class="note" style="margin:0 0 6px">No app has sound open. Play something in Discord, Spotify or your browser and it shows up here.</p>`; return; }
-  if(full||box.dataset.sig!==sig){
-    box.dataset.sig=sig; box.innerHTML="";
-    for(const r of rows){
-      const m=mixOf(r.exe)||{volume:100,preset:""}, el=document.createElement("div"); el.className="mixrow"; el.dataset.exe=r.exe;
-      el.innerHTML=`<div class="who"><b title="${esc(r.exe)}">${esc(r.name)}</b><small></small></div><select aria-label="EQ for ${esc(r.name)}"><option value="">Same as the dial</option>${presetOptions(m.preset)}</select>
-        <div class="vol"><div class="track"><input type="range" min="0" max="200" step="5" value="${m.volume}" aria-label="Volume of ${esc(r.name)}"></div><output>${m.volume}%</output></div>`;
-      const sl=el.querySelector("input"), se=el.querySelector("select"); se.value=m.preset;
-      const change=()=>{
-        let v=+sl.value; if(Math.abs(v-100)<=5) sl.value=v=100; el.querySelector("output").textContent=v+"%";
-        const old=mixOf(r.exe), now={exe:r.exe,name:r.name,volume:v,preset:se.value};
-        if(old) Object.assign(old,now); else mix.push(now);
-        clearTimeout(mixTimer); mixTimer=setTimeout(sendMix,120);
-      };
-      sl.oninput=change; se.onchange=change; sl.ondblclick=()=>{ sl.value=100; change(); };
-      box.append(el);
-    }
+// ---------- top row: everything, or one app ----------
+const CHAT=/discord|teams|zoom|slack|skype|teamspeak|mumble|guilded/i;
+function renderWho(){
+  const nav=$("who"), first=S.install||!S.apo.found||!S.state.welcomed; nav.hidden=first; if(first) return;
+  const apps=new Map(); // by name, so that they stay in place
+  for(const m of mix) apps.set(lc(m.exe),{exe:m.exe,name:m.name||m.exe});
+  for(const a of sounding) if(!apps.has(lc(a.exe))) apps.set(lc(a.exe),{exe:a.exe,name:a.name});
+  if(who&&!apps.has(lc(who))) apps.set(lc(who),{exe:who,name:nameOf(who)});
+  const list=[...apps.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  const rows=[{exe:"",name:"Everything",sub:who?(S.state.active||"Edited"):(active||"Edited")}, ...list.map(a=>{
+    const m=mixOf(a.exe), sel=lc(a.exe)===lc(who), own=sel?!same:!!(m&&(m.preset||m.sound)), v=m?.volume??100;
+    const what=!own?"":(sel?active:m.preset)||"Edited";
+    return {...a,own:own||v!==100,gone:!sounding.some(x=>lc(x.exe)===lc(a.exe)),sub:[what,v!==100?v+"%":""].filter(Boolean).join(", ")||"Same"};
+  })];
+  const sig=JSON.stringify([rows,who]); if(nav.dataset.sig===sig) return; nav.dataset.sig=sig;
+  const had=document.activeElement?.closest("#who")&&document.activeElement.dataset.exe, left=nav.scrollLeft; nav.innerHTML="";
+  for(const r of rows){
+    const b=document.createElement("button"); b.dataset.exe=r.exe; b.setAttribute("aria-pressed",String(lc(r.exe)===lc(who))); b.className=(r.own?"own ":"")+(r.gone&&r.exe?"gone":"");
+    b.title=r.exe?r.exe+(r.gone?", not playing":""):"All sound that doesn't have its own settings";
+    b.innerHTML=`<b>${esc(r.name)}</b><small>${esc(r.sub)}</small>`; b.onclick=()=>choose(r.exe); nav.append(b);
+    if(had===r.exe) b.focus();
   }
-  for(const el of box.children){ const [t,c]=mixState(el.dataset.exe), s=el.querySelector("small"); s.textContent=t; s.className=c; }
+  if(!list.length){ const p=document.createElement("p"); p.textContent="Apps show up here when they play sound."; nav.append(p); }
+  nav.scrollLeft=left; renderApp();
 }
-async function sendMix(){ mixTimer=null; try{ const snap=await api("/api/mix",{mix}); S=snap; version=snap.version; renderMix(); renderStatus(); }catch(e){ lost(); } }
-async function pollMix(){
-  clearTimeout(mixPoll); if(!$("mixDlg").open) return;
-  try{ sounding=await api("/api/mix/apps")||[]; renderMix(); }catch(e){}
-  if($("mixDlg").open) mixPoll=setTimeout(pollMix,1000);
+async function choose(exe){ await flush(); who=exe; base=""; sel=-1; adopt(await api("/api/state")); }
+function renderApp(){
+  $("appBox").hidden=!who; $("kv").hidden=!!who; if(!who) return;
+  const m=mixOf(who), v=m?.volume??100, a=sounding.find(x=>lc(x.exe)===lc(who)), h=$("appHint");
+  if(document.activeElement!==$("appVol")) $("appVol").value=v;
+  $("appVolOut").textContent=v+"%"; $("appVol").setAttribute("aria-label","Volume of "+nameOf(who)); $("appReset").hidden=same&&v===100;
+  const own=!same||v>100; h.className="hint"+(a?.failed&&own?" bad":"");
+  h.textContent = a?.failed&&own ? "Windows doesn't allow this app its own sound right now, so it sounds like everything else."
+    : !own ? "" : S.mixLimits ? "The compressor or cut in the main preset also reaches this app on these headphones."
+    : CHAT.test(who) ? "Streaming? Share the game's window, not the whole screen, or friends may hear their own voices."
+    : "Plays about a twentieth of a second later. For games, use Everything, which adds no delay.";
 }
-$("mixBtn").onclick=async()=>{ await flush(); S=await api("/api/state"); version=S.version; mix=structuredClone(S.state.mix||[]); renderMix(true); $("mixDlg").showModal(); pollMix(); };
-$("mixDone").onclick=()=>$("mixDlg").close();
-$("mixDlg").addEventListener("close",()=>{ clearTimeout(mixPoll); if(mixTimer){ clearTimeout(mixTimer); sendMix(); } });
+$("appVol").oninput=()=>{ let v=+$("appVol").value; if(Math.abs(v-100)<=5) $("appVol").value=v=100; entry().volume=v; $("appVolOut").textContent=v+"%"; dirtyAt=Date.now(); clearTimeout(sendTimer); sendTimer=setTimeout(send,100); };
+$("appReset").onclick=async()=>{ clearTimeout(sendTimer); sendTimer=null; mix=mix.filter(m=>lc(m.exe)!==lc(who)); $("appVol").blur(); base=""; sel=-1; adopt(await api("/api/mix",{mix})); };
+async function listen(){ // which apps have sound
+  if(gone||document.hidden||!S||S.install) return;
+  try{ sounding=await api("/api/mix/apps")||[]; if(!dragging) renderWho(), renderApp(); }catch(e){}
+}
+
+// ---------- updates ----------
+function renderUpdate(){ const u=S.update; $("ver").textContent=u?"Update to "+u.version:S.appVersion; $("ver").classList.toggle("new",!!u); $("ver").title=u?"See what's new":"Look for updates"; }
+function openUpdate(){
+  const u=S.update; $("updErr").hidden=true; $("updTitle").textContent="Tonebench "+u.version; $("updText").textContent=`You have ${S.appVersion}. Your presets and settings stay.`;
+  $("updNotes").innerHTML=u.notes.split("\n").map(l=>l.replace(/^\s*[-*]\s+/,"").trim()).filter(Boolean).map(l=>`<li>${esc(l)}</li>`).join("");
+  if(!$("updDlg").open) $("updDlg").showModal();
+}
+async function lookForUpdate(btn){
+  if(S.update){ $("setDlg").close(); return openUpdate(); }
+  const was=btn.textContent; btn.disabled=true; btn.textContent="Looking…";
+  try{ const snap=await api("/api/update/check",{}); S=snap; version=snap.version; if(S.update){ $("setDlg").close(); openUpdate(); } else toast("You have the newest version"); }catch(e){ toast(e.message.trim()); }
+  finally{ btn.disabled=false; btn.textContent=was; renderUpdate(); }
+}
+$("ver").onclick=()=>lookForUpdate($("ver"));
+$("updCheck").onclick=()=>lookForUpdate($("updCheck"));
+$("updLater").onclick=()=>$("updDlg").close();
+$("updGo").onclick=async()=>{
+  const b=$("updGo"); b.disabled=$("updLater").disabled=true; b.textContent="Downloading…"; $("updErr").hidden=true;
+  try{ await flush(); await api("/api/update/install",{}); b.textContent="Restarting…"; }
+  catch(e){ $("updErr").textContent=e.message.trim()||"The update didn't work. Try again."; $("updErr").hidden=false; b.disabled=$("updLater").disabled=false; b.textContent="Try again"; }
+};
+$("updAuto").onchange=async()=>{ S=await api("/api/settings",{updateCheck:$("updAuto").checked}); version=S.version; };
 
 // ---------- apps ----------
 let rules=[];
@@ -914,7 +968,8 @@ async function importFile(f){
   if(f.size>512*1024){ toast("That file is too big to be a preset"); return; }
   try{
     const p=parsePreset(await f.text(), f.name);
-    await flush(); adopt(await api("/api/preset/import",p)); toast("Imported "+S.state.active);
+    await flush(); if(who){ const m=entry(); m.preset=m.preset||(m.sound?"":S.presets[0].name); await api("/api/mix",{mix}); }
+    adopt(await api("/api/preset/import",{...p,app:who})); toast("Imported "+(active||p.name));
   }catch(e){ alert(e.message); }
 }
 $("importBtn").onclick=()=>$("importFile").click();
@@ -926,7 +981,7 @@ window.addEventListener("dragover",e=>e.preventDefault());
 window.addEventListener("drop",e=>{ e.preventDefault(); dragDepth=0; $("drop").hidden=true; importFile(e.dataTransfer.files[0]); });
 
 // ---------- settings ----------
-$("settingsBtn").onclick=async ()=>{ S=await api("/api/state"); version=S.version; $("autostart").checked=S.autostart; $("setDlg").showModal(); };
+$("settingsBtn").onclick=async ()=>{ S=await api("/api/state"); version=S.version; $("autostart").checked=S.autostart; $("updAuto").checked=!S.state.noUpdateCheck; $("setDlg").showModal(); };
 $("autostart").onchange=async ()=>{ S=await api("/api/settings",{autostart:$("autostart").checked}); version=S.version; $("autostart").checked=S.autostart; renderStatus(); toast(S.autostart?"Tonebench will start with Windows":"Tonebench won't start with Windows"); };
 $("setDone").onclick=()=>$("setDlg").close();
 $("configBtn").onclick=async ()=>{ await flush(); S=await api("/api/state"); version=S.version;
@@ -942,7 +997,7 @@ $("devApo").onclick=async ()=>{ const r=await api("/api/devices",{}); if(r.error
 (async ()=>{
   try{ await api("/api/claim",{}); adopt(await api("/api/state")); }
   catch(e){ $("stText").textContent="Couldn't reach Tonebench. Close this window and start Tonebench again."; $("stText").className="bad"; return; }
-  setInterval(poll,1500);
+  setInterval(poll,1500); listen(); setInterval(listen,1500);
 })();
 </script>
 </body>

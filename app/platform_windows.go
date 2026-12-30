@@ -1101,3 +1101,23 @@ func requestQuit() {
 		os.Exit(0)
 	}
 }
+
+func updateDir() string { return filepath.Join(installDir(), "update") }
+
+// runUpdate starts the new version from a folder of its own. From there it does what
+// it does when started from a download: close this one, take its place and start.
+func runUpdate(exe []byte) error {
+	if err := os.MkdirAll(updateDir(), 0755); err != nil {
+		return err
+	}
+	path := filepath.Join(updateDir(), "Tonebench.exe")
+	if err := os.WriteFile(path, exe, 0755); err != nil {
+		return err
+	}
+	return exec.Command(path).Start()
+}
+
+func cleanUpdate() {
+	time.Sleep(10 * time.Second)
+	_ = os.RemoveAll(updateDir())
+}

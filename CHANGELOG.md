@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.5
+
+- New: your apps are in a row at the top. Click one, and the dial, presets and volume all work on that app. This replaces the Mix window
+- An app can have its own EQ without saving a preset first
+- New: update from inside Tonebench. It shows what's new, checks the download and restarts
+- Apps is now called Auto switch, and starts turned off for new users
+
 ## 2.0.0-beta.4
 
 - New: Mix. Give Discord, Spotify or any other app its own volume and its own preset, while the game keeps the one on the dial. No virtual cable or driver needed

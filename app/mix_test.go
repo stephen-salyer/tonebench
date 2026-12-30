@@ -101,3 +101,18 @@ func TestSwitchingLeavesMixedAppsAlone(t *testing.T) {
 		t.Fatal("without its own preset, switching should work as before")
 	}
 }
+
+func TestOwnSoundOfAnApp(t *testing.T) {
+	a := &App{dataDir: t.TempDir(), state: State{Enabled: true}}
+	mine := builtinPresets()[2].Sound
+	a.state.Mix = cleanMix([]MixApp{{Exe: "Discord.exe", Volume: 100, Sound: &mine}, {Exe: "a.exe", Volume: 100, Preset: "Bass", Sound: &mine}})
+	if len(a.state.Mix) != 2 || a.state.Mix[1].Sound != nil {
+		t.Fatalf("got %+v", a.state.Mix)
+	}
+	if s, ok := a.appSoundLocked("discord.EXE"); !ok || len(s.Bands) != len(mine.Bands) {
+		t.Fatal("the edited sound is lost")
+	}
+	if !a.useLocked("Discord.exe", "Voice") || a.state.Mix[0].Sound != nil || a.useLocked("", "Voice") || a.useLocked("other.exe", "Voice") {
+		t.Fatal("picking a preset for an app")
+	}
+}

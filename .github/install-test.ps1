@@ -56,3 +56,17 @@ Check (-not (Get-Process Tonebench -ErrorAction Ignore)) 'not running'
 Check ((Get-Content "$apo\config\config.txt" -Raw).Trim() -eq $theirs) 'Equalizer APO settings restored'
 Check (-not (Test-Path "$apo\VSTPlugins\Tonebench")) 'compressor removed'
 Check (-not ((icacls "$apo\config") -match [regex]::Escape("$env:USERNAME") -match '\(M\)')) 'write access removed'
+
+# The update button, with the real releases: an old version finds the newest one,
+# downloads it, checks it and becomes it.
+Start-Process "$PWD\old\Tonebench.exe" -ArgumentList '--yes', '--background'
+for ($i = 0; $i -lt 60; $i++) { Start-Sleep 1; try { $r = Ask '/api/state'; if ($r.appVersion -eq '2.0.0-beta.1') { break } } catch {} }
+$r = Ask '/api/update/check'
+"offers $($r.update.version) to $($r.appVersion)"
+Check ($r.update.version -and $r.update.notes) 'finds an update'
+$want = $r.update.version
+Ask '/api/update/install' | Out-Null
+for ($i = 0; $i -lt 90; $i++) { Start-Sleep 1; try { $r = Ask '/api/state'; if ($r.appVersion -eq $want) { break } } catch {} }
+Check ($r.appVersion -eq $want) "is now $($r.appVersion)"
+Start-Process "$app\Tonebench.exe" -ArgumentList '--uninstall', '--yes'; Start-Sleep 12
+Check (-not (Test-Path $app)) 'and uninstalls'

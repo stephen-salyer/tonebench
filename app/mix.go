@@ -20,8 +20,11 @@ type MixApp struct {
 	Exe    string `json:"exe"`
 	Name   string `json:"name"`
 	Volume int    `json:"volume"` // percent, 0 to 200
-	Preset string `json:"preset"` // "" = the main preset
+	Preset string `json:"preset"`
+	Sound  *Sound `json:"sound,omitempty"` // edited by hand. Without this or a preset it follows the main sound
 }
+
+func (m MixApp) own() bool { return m.Preset != "" || m.Sound != nil }
 
 // SoundApp is a program that has sound open, as reported by the mixer.
 type SoundApp struct {
@@ -44,16 +47,60 @@ func cleanMix(in []MixApp) []MixApp {
 		}
 		seen[key] = true
 		m.Volume = max(0, min(200, m.Volume))
-		if m.Volume == 100 && m.Preset == "" {
+		if m.Volume == 100 && !m.own() {
 			continue
+		}
+		if m.Preset != "" {
+			m.Sound = nil
+		} else if m.Sound != nil {
+			if m.Sound.Bands == nil {
+				m.Sound.Bands = []Band{}
+			}
+			if len(m.Sound.Bands) > 16 {
+				m.Sound.Bands = m.Sound.Bands[:16]
+			}
 		}
 		out = append(out, m)
 	}
 	return out
 }
 
-func ownPreset(mix []MixApp, exe string) bool {
-	return slices.ContainsFunc(mix, func(m MixApp) bool { return m.Preset != "" && strings.EqualFold(m.Exe, exe) })
+// soundOf is a program's own sound, if it has one.
+func soundOf(m MixApp, find func(string) (Preset, bool)) (Sound, bool) {
+	if m.Sound != nil {
+		return *m.Sound, true
+	}
+	if m.Preset != "" {
+		if p, ok := find(m.Preset); ok {
+			return p.Sound, true
+		}
+	}
+	return Sound{}, false
+}
+
+func (a *App) mixIndex(exe string) int {
+	return slices.IndexFunc(a.state.Mix, func(m MixApp) bool { return exe != "" && strings.EqualFold(m.Exe, exe) })
+}
+
+func (a *App) appSoundLocked(exe string) (Sound, bool) {
+	if i := a.mixIndex(exe); i >= 0 {
+		return soundOf(a.state.Mix[i], a.findPreset)
+	}
+	return Sound{}, false
+}
+
+// useLocked gives a program a preset. It is false if exe isn't in the mix.
+func (a *App) useLocked(exe, preset string) bool {
+	i := a.mixIndex(exe)
+	if i < 0 {
+		return false
+	}
+	a.state.Mix[i].Preset, a.state.Mix[i].Sound = preset, nil
+	return true
+}
+
+func ownSound(mix []MixApp, exe string) bool {
+	return slices.ContainsFunc(mix, func(m MixApp) bool { return m.own() && strings.EqualFold(m.Exe, exe) })
 }
 
 // chain writes a sound for the mixer: gains, then filters.
@@ -130,11 +177,11 @@ func mixText(st State, find func(string) (Preset, bool), devs []Device, live boo
 			if m.Volume > 100 {
 				own = 2 // needs the mixer to get louder, but keeps the main preset
 			}
-			if p, ok := find(m.Preset); ok && m.Preset != "" {
+			if p, ok := soundOf(m, find); ok {
 				own, back = 1, undo
-				mine = chain(soundPreamp(p.Sound), p.Sound.Balance, p.Sound.Bands, false)
-				if p.Sound.Dyn.On {
-					dyn = dynText(p.Sound.Dyn)
+				mine = chain(soundPreamp(p), p.Balance, p.Bands, false)
+				if p.Dyn.On {
+					dyn = dynText(p.Dyn)
 				}
 			}
 			fmt.Fprintf(&sb, "app\t%s\t%s\t%d\t%s\t%s\t%s\n", m.Exe, strconv.FormatFloat(float64(m.Volume)/100, 'g', -1, 64), own, mine, back, dyn)
@@ -147,7 +194,7 @@ func mixText(st State, find func(string) (Preset, bool), devs []Device, live boo
 // mixLimits is true when part of the main preset also reaches programs with their
 // own one: its compressor and cuts can't be undone.
 func mixLimits(st State, devs []Device) bool {
-	own := slices.ContainsFunc(st.Mix, func(m MixApp) bool { return m.Preset != "" })
+	own := slices.ContainsFunc(st.Mix, MixApp.own)
 	cut := slices.ContainsFunc(st.Sound.Bands, func(b Band) bool { return b.On && (b.Type == "HPQ" || b.Type == "LPQ") })
 	if !own || !st.Enabled || !(cut || st.Sound.Dyn.On) {
 		return false

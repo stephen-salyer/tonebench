@@ -119,6 +119,9 @@ subprocess.run(["powershell", "-c", "Get-Process TonebenchMixer* | Stop-Process 
 subprocess.run(["taskkill", "/F", "/IM", "Tonebench.exe"], capture_output=True); time.sleep(3); x = both(); check(near(x, -18, -18), f"Tonebench killed: chat is back to normal: {x}")
 subprocess.Popen([APP + r"\Tonebench.exe", "--background"]); time.sleep(8); x = both(); check(near(x, -18, -6), f"Tonebench starts again: the mix is back: {x}")
 c.kill(); c = app("chat", "tone", 4000, 100); time.sleep(1.5); x = both(); check(near(x, -18, -6), f"chat restarts: {x}")
-subprocess.Popen([APP + r"\Tonebench.exe", "--uninstall", "--yes"]); time.sleep(35); x = both(); check(near(x, 0, 0), f"uninstalled: {x}")
+def again(): # the test sounds don't survive a restart of the audio service
+    global g, c; g.kill(); c.kill(); g, c = app("game", "tone", 200, 90), app("chat", "tone", 4000, 90)
+dev = ask("/api/state", {})["device"]["id"]; r = ask("/api/setup", dict(device=dev, repair=True)); again(); time.sleep(3); x = both(); check(near(x, -18, -6), f"audio service restarted: the mix goes on: {x}")
+subprocess.Popen([APP + r"\Tonebench.exe", "--uninstall", "--yes"]); time.sleep(35); again(); x = both(); check(near(x, 0, 0), f"uninstalled: {x}")
 check(not run_value() and not os.path.exists(APP), "nothing left behind"); g.kill(); c.kill()
 print("\nproblems:", bad); sys.exit(len(bad))

@@ -28,6 +28,16 @@ When you switch to other headphones, Tonebench offers to turn itself on for them
 
 An Equalizer APO from before version 1.4 is updated during setup. Its settings are kept.
 
+### Mix: a volume and EQ for each app
+
+**Mix** at the bottom lists the apps that have sound open. Give each one its own volume, and its own preset if you like: Footsteps for the game, Voice for Discord and Bass for Spotify, all at once.
+
+- Everything that isn't in the mix uses the preset on the dial, with no added delay. Keep the game there.
+- An app with its own preset, or above 100%, plays about 45 to 55 ms later. That's fine for chat and music, but video can look slightly out of sync.
+- To do this, Tonebench turns the app down until you can't hear it and plays a processed copy. If you share that app's sound in Discord or OBS, others may hear it very quietly.
+- Closing Tonebench gives every app its normal volume back. While the mix is in use Tonebench starts with Windows, so no app stays quiet after a power cut.
+- It needs a recent Windows 10 or Windows 11.
+
 ### With Razer Synapse, SteelSeries Sonar, Voicemeeter and similar programs
 
 These often add a sound device of their own, which passes the sound on to your real headphones. Turn Tonebench on for the real headphones, not for the program's device, or the EQ can be applied twice. Tonebench warns you about that. If the program has its own EQ, use that one or Tonebench's, not both.

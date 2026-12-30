@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.4
+
+- New: Mix. Give Discord, Spotify or any other app its own volume and its own preset, while the game keeps the one on the dial. No virtual cable or driver needed
+- Apps can go up to 200%, with a limiter
+- An app with its own preset no longer changes the main one when it comes to the front
+
 ## 2.0.0-beta.3
 
 - Fixed: with an Equalizer APO from before version 1.4, Tonebench kept asking for a restart and Devices said DeviceSelector.exe was not found. Setup now updates Equalizer APO and keeps its settings

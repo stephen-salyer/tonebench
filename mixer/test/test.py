@@ -75,14 +75,19 @@ for _ in range(4): mixed.append(dips(hear(6), 1000, -20)); gaps.append(m.info("c
 print("   another program keeps opening sounds. Bad 20 ms slices in 5.5 s: untouched", plain, " mixed", mixed, " ran dry", gaps, m.info("chat"))
 n.kill(); c.kill(); c = app("chat", "tone", 1000, 60); time.sleep(1); long = hear(30); print("   30 s alone:", dips(long, 1000, -20), "bad slices", m.info("chat")); check(dips(long, 1000, -20) <= 2, "steady for 30 s")
 check(sum(mixed[1:]) <= sum(plain) + 3, "no dropouts from another program"); m.close()
-m = Mixer(TB_DEAF="1"); m.set(own("chat", ch=chain((1000, -9))), wait=5); x = level(hear(), 1000); check(abs(x + 20) < .5, f"a program that can't be recorded still plays ({x}) {m.info('chat')}"); m.close(); c.kill()
+m = Mixer(); c.kill(); c = app("chat", "i", 1000, 45); m.set(own("chat", ch=chain((1000, -9)))); states = []; loud = []
+for _ in range(12):
+    h = hear(2.5, 0); s2 = h[:len(h) // 960 * 960].reshape(-1, 960); w = np.exp(-2j * np.pi * 1000 * np.arange(960) / RATE)
+    loud.append(round(float(20 * np.log10(max(np.sort(abs((s2 * w).mean(1)) * 2)[-6], 1e-9))), 1)); states.append(m.info("chat").get("own"))
+check(all(states) and all(abs(x + 29) < 1 for x in loud), f"someone who talks now and then keeps their EQ: {loud}"); m.close(); c.kill(); c = app("chat", "tone", 1000, 60)
+m = Mixer(TB_DEAF="1"); m.set(own("chat", ch=chain((1000, -9))), wait=6); x = level(hear(), 1000); check(abs(x + 20) < .5, f"a program that can't be recorded still plays ({x}) {m.info('chat')}"); m.close(); c.kill()
 
 print("\n4. Delay"); c = app("click", "tone", 0, 200)
 def clicks(h):
     d, i = [], 0
     while i < len(h):
         if h[i] > .15:
-            a = max(0, i - 12000); q = np.flatnonzero(h[a:i - 24] > .0008)
+            a = max(0, i - 12000); q = np.flatnonzero(h[a:i - 24] > .00008)
             if len(q): d.append((i - a - q[0]) / 48)
             i += 12000
         else: i += 1

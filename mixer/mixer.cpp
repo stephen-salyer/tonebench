@@ -184,6 +184,7 @@ class Relay {
   Relay(DWORD p, std::wstring d, int m, std::wstring name, const Settings &s) : pid(p), device(d), mode(m), title(name), next_(s), changed_(true), t_([this] { main(); }) {}
   ~Relay() { stop = true; t_.join(); }
   void set(const Settings &s) { std::lock_guard<std::mutex> l(m_); if (!(s == next_)) { next_ = s; changed_ = true; } }
+  ULONGLONG deafSince = 0; // for the main thread
   void hush(int ms) { quietUntil = GetTickCount64() + ms; }
 
  private:
@@ -534,7 +535,7 @@ int main() {
 
     // 2. Everyone's volume.
     sessions.returnClosed();
-    std::set<string> down;
+    std::set<string> down, loudNow;
     for (auto &s : all) {
       string e = lower(s.program.exe), k = key(s.program); auto w = want.find(e); float v = 1; Relay *r = nullptr;
       { std::lock_guard<std::mutex> l(g_relays_lock); auto i = g_relays.find(k); if (i != g_relays.end()) r = i->second.get(); }
@@ -542,11 +543,11 @@ int main() {
         v = std::min(1.f, w->second.gain);
         if (r && r->ready) { v = kCut; down.insert(k);
           // It plays, but nothing of it arrives: protected sound, for example. Then it
-          // is better to hear it without an own EQ than not at all.
-          Ref<Meter> meter; float p = 0;
-          if (r->open && s.playing && ms - r->heard > 1500 && SUCCEEDED(s.control->QueryInterface(kMeter, meter.out())) && SUCCEEDED(meter->GetPeakValue(&p)) && p > 1e-7f) {
-            fprintf(stderr, "%s can't be recorded\n", k.c_str()); r->isDeaf = true; r->failed = true; soon = true;
-          }
+          // is better to hear it without an own EQ than not at all. After a pause the
+          // recording is a little behind, so it has to stay that way for a while.
+          Ref<Meter> meter; float p = 0; long long now = GetTickCount64(), quiet = now - (long long)r->heard;
+          bool deaf = r->open && s.playing && quiet > 300 && SUCCEEDED(s.control->QueryInterface(kMeter, meter.out())) && SUCCEEDED(meter->GetPeakValue(&p)) && p > 1e-7f;
+          if (deaf) loudNow.insert(k);
         }
         touched.insert(e);
       } else if (!touched.count(e)) {
@@ -559,6 +560,9 @@ int main() {
       std::lock_guard<std::mutex> l(g_relays_lock);
       for (auto &r : g_relays) {
         if (!down.count(r.first)) { soon = true; continue; }
+        if (!loudNow.count(r.first)) r.second->deafSince = 0;
+        else if (!r.second->deafSince) r.second->deafSince = ms;
+        else if (ms - r.second->deafSince > 2000) { fprintf(stderr, "%s can't be recorded\n", r.first.c_str()); r.second->isDeaf = true; r.second->failed = true; }
         if (!readyAt[r.first]) readyAt[r.first] = ms;
         if (ms - readyAt[r.first] > 60) r.second->open = true; else soon = true; // let the louder part pass by
       }

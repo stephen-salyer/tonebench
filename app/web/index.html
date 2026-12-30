@@ -37,7 +37,7 @@ header>span{margin-right:26px}
 #who b{display:block;font-weight:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #who small{display:block;font-size:13px;font-weight:400;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #who .own small{color:var(--accent)}
-#who .gone b{opacity:.55}
+#who .idle b{opacity:.55}
 #who p{margin:0;align-self:center;font-size:14px;font-weight:400;color:var(--muted);padding-left:8px}
 .volrow{display:flex;justify-content:space-between}
 .volrow label{color:var(--muted)}
@@ -822,7 +822,7 @@ function renderWho(){
   const sig=JSON.stringify([rows,who]); if(nav.dataset.sig===sig) return; nav.dataset.sig=sig;
   const had=document.activeElement?.closest("#who")&&document.activeElement.dataset.exe, left=nav.scrollLeft; nav.innerHTML="";
   for(const r of rows){
-    const b=document.createElement("button"); b.dataset.exe=r.exe; b.setAttribute("aria-pressed",String(lc(r.exe)===lc(who))); b.className=(r.own?"own ":"")+(r.gone&&r.exe?"gone":"");
+    const b=document.createElement("button"); b.dataset.exe=r.exe; b.setAttribute("aria-pressed",String(lc(r.exe)===lc(who))); b.className=(r.own?"own ":"")+(r.gone&&r.exe?"idle":"");
     b.title=r.exe?r.exe+(r.gone?", not playing":""):"All sound that doesn't have its own settings";
     b.innerHTML=`<b>${esc(r.name)}</b><small>${esc(r.sub)}</small>`; b.onclick=()=>choose(r.exe); nav.append(b);
     if(had===r.exe) b.focus();

@@ -1,0 +1,31 @@
+# Temporary: what does Microsoft Defender say about the published files?
+name: Defender scan
+on:
+  push:
+    branches: [fixes]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion | Format-List
+          Get-MpPreference | Select-Object ExclusionPath, MAPSReporting, SubmitSamplesConsent, DisableRealtimeMonitoring | Format-List
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate | Select-Object -Last 2
+          (Get-MpComputerStatus).AntivirusSignatureVersion
+          mkdir C:\scan | Out-Null
+          foreach ($v in 1..5) {
+            curl.exe -sSL -o "C:\scan\b$v.zip" "https://github.com/stephen-salyer/tonebench/releases/download/v2.0.0-beta.$v/Tonebench-2.0.0-beta.$v.zip"
+            Expand-Archive "C:\scan\b$v.zip" "C:\scan\b$v"
+            "== beta.$v"; & $mp -Scan -ScanType 3 -File "C:\scan\b$v" -DisableRemediation; "exit $LASTEXITCODE"
+          }
+          # does the scanner work at all? A harmless standard test file.
+          $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          mkdir C:\scan\t | Out-Null; [IO.File]::WriteAllText('C:\scan\t\t.txt', $e)
+          "== test file"; & $mp -Scan -ScanType 3 -File C:\scan\t -DisableRemediation; "exit $LASTEXITCODE"
+          Get-MpThreatDetection | Format-List ThreatID, Resources; Get-MpThreat | Format-List ThreatName, Resources
+          exit 0

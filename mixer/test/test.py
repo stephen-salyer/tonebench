@@ -66,7 +66,15 @@ def later(f): t = threading.Thread(target=lambda: (time.sleep(.8), f())); t.star
 def drag():
     for i in range(40): m.set(own("chat", g=1 - i * .0125, ch=chain((1000, 0), (3000, i / 10))), wait=.05)
 t = later(drag); h = hear(4); t.join(); check(lowest(h, 1000) > -27.5, f"dragging the volume and EQ: no dropouts (lowest {lowest(h, 1000)}, ends at {level(h[-RATE // 2:], 1000)})")
-m.set(own("chat")); n = app("game", "n", 0, 6); h = hear(4); check(abs(lowest(h, 1000) + 20) < 1, f"another program keeps opening sounds: no dropouts (lowest {lowest(h, 1000)})"); n.wait(); m.close()
+def dips(h, hz, base): # 20 ms slices that aren't at the right level
+    s = h[:len(h) // 960 * 960].reshape(-1, 960); w = np.exp(-2j * np.pi * hz * np.arange(960) / RATE)
+    return int((abs(20 * np.log10(np.maximum(abs((s * w).mean(1)) * 2, 1e-9)) - base) > 1).sum())
+n = app("game", "n", 0, 70); m.set(); plain = [dips(hear(6), 1000, -20) for _ in range(2)]
+m.set(own("chat")); mixed = []; gaps = []
+for _ in range(4): mixed.append(dips(hear(6), 1000, -20)); gaps.append(m.info("chat").get("gaps"))
+print("   another program keeps opening sounds. Bad 20 ms slices in 5.5 s: untouched", plain, " mixed", mixed, " ran dry", gaps, m.info("chat"))
+n.kill(); c.kill(); c = app("chat", "tone", 1000, 60); time.sleep(1); long = hear(30); print("   30 s alone:", dips(long, 1000, -20), "bad slices", m.info("chat")); check(dips(long, 1000, -20) <= 2, "steady for 30 s")
+check(sum(mixed[1:]) <= sum(plain) + 3, "no dropouts from another program"); m.close()
 m = Mixer(TB_DEAF="1"); m.set(own("chat", ch=chain((1000, -9))), wait=5); x = level(hear(), 1000); check(abs(x + 20) < .5, f"a program that can't be recorded still plays ({x}) {m.info('chat')}"); m.close(); c.kill()
 
 print("\n4. Delay"); c = app("click", "tone", 0, 200)

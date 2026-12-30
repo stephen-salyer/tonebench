@@ -44,7 +44,7 @@ static IMMDevice *device() {
 
 struct Player {
   IAudioClient *c; IAudioRenderClient *r; HANDLE ev; UINT32 size;
-  Player(bool raw) {
+  Player(bool raw, bool own = false) {
     OK(device()->Activate(cIID_IAudioClient, CLSCTX_ALL, 0, (void **)&c));
     if (raw) {
       IAudioClient2 *c2; OK(c->QueryInterface(cIID_IAudioClient2, (void **)&c2));
@@ -52,7 +52,7 @@ struct Player {
       OK(c2->SetClientProperties((AudioClientProperties *)&p));
     }
     WAVEFORMATEX f = fmt();
-    OK(c->Initialize(AUDCLNT_SHAREMODE_SHARED, 0x80000000 | 0x08000000 | 0x00040000 /*convert, event*/, 0, 0, &f, 0));
+    OK(c->Initialize(AUDCLNT_SHAREMODE_SHARED, 0x80000000 | 0x08000000 | 0x00040000 /*convert, event*/, 0, 0, &f, own ? &cIID_Handler /*any new id*/ : 0));
     ev = CreateEventW(0, 0, 0, 0); OK(c->SetEventHandle(ev)); OK(c->GetBufferSize(&size));
     OK(c->GetService(cIID_Render, (void **)&r));
   }
@@ -109,6 +109,14 @@ int main(int n, char **a) {
     while (GetTickCount64() - t0 < secs * 1000) {
       p.fill([&](float *b, UINT32 k) { for (UINT32 j = 0; j < k; j++, i++) {
         float x = hz ? (float)(0.1 * sin(2 * M_PI * hz * i / 48000)) : (i % 24000 < 24 ? 0.5f : 0.f); b[2 * j] = b[2 * j + 1] = x; } });
+      WaitForSingleObject(p.ev, 100);
+    }
+  } else if (m == 'b') { // b HZ SECONDS: a tone, joined after 5 s by a second, louder stream of its own
+    double hz = atof(a[2]), secs = atof(a[3]); Player p(false); long i = 0, k2 = 0; OK(p.c->Start()); Player *q = 0;
+    while (GetTickCount64() - t0 < secs * 1000) {
+      p.fill([&](float *b, UINT32 k) { for (UINT32 j = 0; j < k; j++, i++) b[2 * j] = b[2 * j + 1] = (float)(0.1 * sin(2 * M_PI * hz * i / 48000)); });
+      if (!q && GetTickCount64() - t0 > 5000) { q = new Player(false, true); OK(q->c->Start()); }
+      if (q) q->fill([&](float *b, UINT32 k) { for (UINT32 j = 0; j < k; j++, k2++) b[2 * j] = b[2 * j + 1] = (float)(0.2 * sin(2 * M_PI * 3 * hz * k2 / 48000)); });
       WaitForSingleObject(p.ev, 100);
     }
   } else if (m == 'v') {

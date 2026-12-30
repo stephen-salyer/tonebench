@@ -10,5 +10,7 @@ Get-Content "$env:ProgramFiles\EqualizerAPO\Tonebench-setup.log"
 Set-Location experiments/per-app-eq
 g++ -O2 -std=c++17 -static -o perapp.exe perapp.cpp -lole32 -lavrt -luuid
 if ($LASTEXITCODE) { throw 'compile' }
+g++ -std=c++17 -O2 -Wno-unused-function -static -s -o mixer.exe ../../mixer/mixer.cpp -lole32 -lavrt -lversion
+if ($LASTEXITCODE) { throw 'compile mixer' }
 python -u test.py
 if ($LASTEXITCODE) { throw 'test' }

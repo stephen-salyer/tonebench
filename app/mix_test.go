@@ -60,8 +60,8 @@ func TestMixText(t *testing.T) {
 		{Exe: "DISCORD.exe", Volume: 10},
 		{Exe: "bad\tname.exe", Volume: 10},
 	})}
-	lines := strings.Split(strings.TrimSpace(mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true, Raw: true}}, true)), "\n")
-	want := []string{"begin", "dev\t{a}\t2", "app\tDiscord.exe\t1.5\t1\t", "app\tspotify.exe\t0.4\t0\t1 1\t1 1\t-", "app\tvlc.exe\t1.7\t2\t1 1\t1 1\t-", "app\tgone.exe\t1\t0\t1 1\t1 1\t-", "end"}
+	lines := strings.Split(strings.TrimSpace(mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true}}, true)), "\n")
+	want := []string{"begin", "dev\t{a}\t1", "app\tDiscord.exe\t1.5\t1\t", "app\tspotify.exe\t0.4\t0\t1 1\t1 1\t-", "app\tvlc.exe\t1.7\t2\t1 1\t1 1\t-", "app\tgone.exe\t1\t0\t1 1\t1 1\t-", "end"}
 	if len(lines) != len(want) {
 		t.Fatalf("got %d lines:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
@@ -73,7 +73,7 @@ func TestMixText(t *testing.T) {
 	if !strings.Contains(lines[2], "TBD1 on=1") {
 		t.Error("Voice should bring its compressor")
 	}
-	if got := mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true, Raw: true}}, false); !strings.Contains(got, "dev\t{a}\t0\n") {
+	if got := mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true}}, false); !strings.Contains(got, "dev\t{a}\t0\n") {
 		t.Error("undoes a preset that Equalizer APO isn't using")
 	}
 	st.Enabled = false
@@ -83,8 +83,8 @@ func TestMixText(t *testing.T) {
 }
 
 func TestDeviceModes(t *testing.T) {
-	m := deviceModes([]Device{{ID: "sonar", Virtual: true}, {ID: "usb", Attached: true}, {ID: "hdmi"}, {ID: "bt", Attached: true, Raw: true}})
-	if m["sonar"] != 1 || m["usb"] != 1 || m["hdmi"] != 0 || m["bt"] != 2 {
+	m := deviceModes([]Device{{ID: "sonar", Virtual: true}, {ID: "usb", Attached: true}, {ID: "hdmi"}, {ID: "bt", Attached: true}})
+	if m["sonar"] != 2 || m["usb"] != 1 || m["hdmi"] != 0 || m["bt"] != 1 {
 		t.Fatal(m)
 	}
 }
@@ -114,5 +114,34 @@ func TestOwnSoundOfAnApp(t *testing.T) {
 	}
 	if !a.useLocked("Discord.exe", "Voice") || a.state.Mix[0].Sound != nil || a.useLocked("", "Voice") || a.useLocked("other.exe", "Voice") {
 		t.Fatal("picking a preset for an app")
+	}
+}
+
+// The main compressor and cuts must not reach programs with their own sound.
+func TestMainCompressorStaysAwayFromOwnSounds(t *testing.T) {
+	a := &App{}
+	voice, _ := a.findPreset("Voice")
+	bt := []Device{{ID: "bt", Attached: true, Current: true}}
+	st := State{Enabled: true, Sound: voice.Sound, Mix: []MixApp{{Exe: "Spotify.exe", Volume: 100, Preset: "Bass"}, {Exe: "vlc.exe", Volume: 50}}}
+	cfg := buildConfig(st, APOInfo{PluginOK: true, PluginPath: "x.dll"}, splitMain(st, bt))
+	if strings.Contains(cfg, "VSTPlugin") || strings.Contains(cfg, "HPQ") || !strings.Contains(cfg, "Fc 2500 Hz") {
+		t.Errorf("config:\n%s", cfg)
+	}
+	var got []string
+	for _, l := range strings.Split(mixText(st, a.findPreset, bt, true), "\n") {
+		if p := strings.Split(l, "\t"); p[0] == "app" {
+			got = append(got, p[1]+" "+p[2]+" "+p[3]+" "+strconv.FormatBool(p[6] != "-"))
+		}
+	}
+	if s := strings.Join(got, ", "); s != "Spotify.exe 1 1 false, vlc.exe 0.5 1 true, * 1 1 true" {
+		t.Error(s)
+	}
+	sonar := []Device{{ID: "s", Virtual: true, Current: true}, {ID: "bt", Attached: true}}
+	if splitMain(st, sonar) || !mixLimits(st, sonar) || mixLimits(st, bt) {
+		t.Error("behind another program's device it can't be split")
+	}
+	st.Mix = st.Mix[1:]
+	if splitMain(st, bt) {
+		t.Error("no program has its own sound: nothing to split, and no delay")
 	}
 }

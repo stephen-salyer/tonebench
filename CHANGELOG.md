@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- Changing "Everything" no longer changes apps that have their own sound. The compressor and low and high cuts in the main preset still reached them
+- While "Everything" has a compressor or cut on and an app has its own sound, the other apps play about a twentieth of a second later. Tonebench says so when you click one
+
 ## 2.0.0
 
 The first full release. New since 1.5:

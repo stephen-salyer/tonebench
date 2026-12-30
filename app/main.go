@@ -339,7 +339,8 @@ func f(v float64) string {
 	return strconv.FormatFloat(math.Round(v*100)/100+0, 'f', -1, 64) // +0 turns -0 into 0
 }
 
-func buildConfig(st State, apo APOInfo) string {
+// buildConfig leaves out what the mixer applies if split is true. See splitMain.
+func buildConfig(st State, apo APOInfo, split bool) string {
 	var sb strings.Builder
 	sb.WriteString("# Written by Tonebench " + appVersion + " - edits here are overwritten.\n")
 	if !st.Enabled {
@@ -361,6 +362,9 @@ func buildConfig(st State, apo APOInfo) string {
 		g := f(clamp(b.Gain, -24, 24))
 		switch b.Type {
 		case "HPQ", "LPQ":
+			if split {
+				continue
+			}
 			sb.WriteString(fmt.Sprintf("Filter: ON %s Fc %s Hz Q %s\n", b.Type, fr, q))
 		case "LSC", "HSC", "PK":
 			sb.WriteString(fmt.Sprintf("Filter: ON %s Fc %s Hz Gain %s dB Q %s\n", b.Type, fr, g, q))
@@ -376,7 +380,7 @@ func buildConfig(st State, apo APOInfo) string {
 		}
 		sb.WriteString("Channel: L\nPreamp: " + f(l) + " dB\nChannel: R\nPreamp: " + f(r) + " dB\nChannel: all\n")
 	}
-	if s.Dyn.On {
+	if s.Dyn.On && !split {
 		if apo.PluginOK {
 			sb.WriteString(fmt.Sprintf("VSTPlugin: Library \"%s\" ChunkData \"%s\"\n", apo.PluginPath, dynChunk(s.Dyn)))
 		} else {
@@ -457,8 +461,7 @@ func (a *App) applyLocked() {
 	}
 	a.lastError = ""
 	dir := a.apo.ConfigDir
-	if err := os.WriteFile(filepath.Join(dir, includeFile), []byte(buildConfig(a.state, a.apo)), 0644); err != nil {
-		a.lastError = "Couldn't write Equalizer APO config: " + err.Error()
+	if !a.writeConfigLocked(splitMain(a.state, a.devices)) {
 		return
 	}
 	a.apo.Link = checkLink(dir)
@@ -466,6 +469,14 @@ func (a *App) applyLocked() {
 		a.linkLocked(false)
 	}
 	a.mixLocked()
+}
+
+func (a *App) writeConfigLocked(split bool) bool {
+	if err := os.WriteFile(filepath.Join(a.apo.ConfigDir, includeFile), []byte(buildConfig(a.state, a.apo, split)), 0644); err != nil {
+		a.lastError = "Couldn't write Equalizer APO config: " + err.Error()
+		return false
+	}
+	return true
 }
 
 // linkLocked makes Equalizer APO use Tonebench's file. Caller holds a.mu.
@@ -492,6 +503,7 @@ func (a *App) setDevicesLocked(devs []Device) {
 	if slices.Equal(devs, a.devices) {
 		return
 	}
+	split := splitMain(a.state, a.devices)
 	a.devices, a.device = devs, Device{}
 	a.version++
 	learned := false
@@ -507,6 +519,9 @@ func (a *App) setDevicesLocked(devs []Device) {
 	}
 	if learned && !a.install {
 		a.saveLocked()
+	}
+	if now := splitMain(a.state, devs); now != split && !a.install && a.apo.Found && a.apo.Writable {
+		a.writeConfigLocked(now)
 	}
 	a.mixLocked()
 }
@@ -948,10 +963,10 @@ func (a *App) routes(token string) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version": a.version, "state": a.state, "presets": presets, "apo": a.apo,
 			"effectivePreamp": pre, "error": strings.TrimSpace(a.lastError + " " + a.saveError + " " + a.notice), "appVersion": appVersion,
-			"config":     buildConfig(a.state, a.apo),
+			"config":     buildConfig(a.state, a.apo, splitMain(a.state, a.devices)),
 			"needsSetup": a.needsSetupLocked(), "install": a.install, "unsupported": unsupportedPC(),
 			"device": a.device, "devices": a.devices, "ask": ask,
-			"autoReason": a.autoReason, "autostart": autostartEnabled(), "mixLimits": mixLimits(a.state, a.devices), "update": a.update,
+			"autoReason": a.autoReason, "autostart": autostartEnabled(), "mixLimits": mixLimits(a.state, a.devices), "mixSplit": splitMain(a.state, a.devices), "update": a.update,
 		})
 	}
 	api("/api/state", func(w http.ResponseWriter, r *http.Request) { snapshot(w) })
@@ -1516,6 +1531,11 @@ func main() {
 	runTray(a)
 	closeUI()
 	a.mix.close()
+	a.mu.Lock()
+	if splitMain(a.state, a.devices) && !a.install && a.apo.Found && a.apo.Writable {
+		a.writeConfigLocked(false) // Equalizer APO goes on without the mixer
+	}
+	a.mu.Unlock()
 	log.Println("quit")
 	// Closed without installing: leave nothing behind, except the note that
 	// Equalizer APO is ours if setup got that far.

@@ -11,7 +11,7 @@ func TestConfig(t *testing.T) {
 	apo := APOInfo{Found: true, InstallDir: `C:\Program Files\EqualizerAPO`, ConfigDir: `C:\Program Files\EqualizerAPO\config`, Writable: true, PluginOK: true}
 	for _, p := range builtinPresets() {
 		st := State{Enabled: true, Sound: p.Sound}
-		c := buildConfig(st, apo)
+		c := buildConfig(st, apo, false)
 		fmt.Printf("=== %s (auto preamp %.1f)\n%s", p.Name, autoPreamp(p.Sound), c)
 		if i := strings.Index(c, "ChunkData \""); i > 0 {
 			s := c[i+11:]
@@ -25,5 +25,5 @@ func TestConfig(t *testing.T) {
 		t.Fatal(g)
 	}
 	st := State{Enabled: true, Sound: Sound{Balance: 0.3, Bands: []Band{}}}
-	fmt.Println(buildConfig(st, apo))
+	fmt.Println(buildConfig(st, apo, false))
 }

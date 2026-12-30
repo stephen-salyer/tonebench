@@ -40,7 +40,7 @@ func TestPluginInstall(t *testing.T) {
 	a.load()
 	a.refreshAPO()
 	a.state.Sound.Dyn.On = true
-	if cfg := buildConfig(a.state, a.apo); !strings.Contains(cfg, got) {
+	if cfg := buildConfig(a.state, a.apo, false); !strings.Contains(cfg, got) {
 		t.Fatal("config should reference installed plugin:\n" + cfg)
 	}
 }

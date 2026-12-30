@@ -123,7 +123,6 @@ type Device struct {
 	Name     string `json:"name"`
 	Attached bool   `json:"attached"`
 	Current  bool   `json:"current"`
-	Raw      bool   `json:"raw"`     // sound can be played around Equalizer APO
 	Virtual  bool   `json:"virtual"` // made by a program, such as SteelSeries Sonar
 }
 

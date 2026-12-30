@@ -140,22 +140,38 @@ func soundPreamp(s Sound) float64 {
 	return clamp(s.Preamp, -30, 10)
 }
 
-// deviceModes tells the mixer where the main preset is applied after it: 0 nowhere,
-// 1 so it has to be undone first, 2 so it can be played around, if Windows allows.
+// deviceModes tells the mixer where the main preset is applied after it, so that it
+// has to be undone first: 0 no, 1 yes, 2 yes, but further on, behind another
+// program's device.
 func deviceModes(devs []Device) map[string]int {
 	realOn := slices.ContainsFunc(devs, func(d Device) bool { return !d.Virtual && d.Attached })
 	out := map[string]int{}
 	for _, d := range devs {
 		switch {
-		case d.Attached && d.Raw:
-			out[d.ID] = 2
-		case d.Attached, d.Virtual && realOn: // or further on, behind another program's device
+		case d.Attached:
 			out[d.ID] = 1
+		case d.Virtual && realOn:
+			out[d.ID] = 2
 		default:
 			out[d.ID] = 0
 		}
 	}
 	return out
+}
+
+// keepsBack is true for the parts of a sound that can't be undone: the compressor and cuts.
+func keepsBack(s Sound) bool {
+	return s.Dyn.On || slices.ContainsFunc(s.Bands, func(b Band) bool { return b.On && (b.Type == "HPQ" || b.Type == "LPQ") })
+}
+
+// splitMain is true when the mixer has to apply those parts of the main preset, to one
+// program at a time. In Equalizer APO they would also reach programs with their own sound.
+func splitMain(st State, devs []Device) bool {
+	return wantsSplit(st) && !slices.ContainsFunc(devs, func(d Device) bool { return d.Current && deviceModes(devs)[d.ID] != 1 })
+}
+
+func wantsSplit(st State) bool {
+	return st.Enabled && keepsBack(st.Sound) && slices.ContainsFunc(st.Mix, MixApp.own)
 }
 
 // mixText is everything the mixer has to know. live says whether Equalizer APO uses
@@ -172,8 +188,18 @@ func mixText(st State, find func(string) (Preset, bool), devs []Device, live boo
 		}
 		flat := chain(0, 0, nil, false)
 		undo := chain(soundPreamp(st.Sound), st.Sound.Balance, st.Sound.Bands, true)
-		for _, m := range st.Mix {
+		apps, split := st.Mix, live && splitMain(st, devs)
+		if split { // everything that is playing
+			apps = append(slices.Clone(apps), MixApp{Exe: "*", Volume: 100})
+		}
+		for _, m := range apps {
 			own, mine, back, dyn := 0, flat, flat, "-"
+			if split {
+				s := st.Sound
+				if _, ok := soundOf(m, find); !ok {
+					m.Sound = &s
+				}
+			}
 			if m.Volume > 100 {
 				own = 2 // needs the mixer to get louder, but keeps the main preset
 			}
@@ -191,20 +217,10 @@ func mixText(st State, find func(string) (Preset, bool), devs []Device, live boo
 	return sb.String()
 }
 
-// mixLimits is true when part of the main preset also reaches programs with their
-// own one: its compressor and cuts can't be undone.
+// mixLimits is true when those parts do reach programs with their own sound, because
+// they are applied behind another program's device.
 func mixLimits(st State, devs []Device) bool {
-	own := slices.ContainsFunc(st.Mix, MixApp.own)
-	cut := slices.ContainsFunc(st.Sound.Bands, func(b Band) bool { return b.On && (b.Type == "HPQ" || b.Type == "LPQ") })
-	if !own || !st.Enabled || !(cut || st.Sound.Dyn.On) {
-		return false
-	}
-	for _, d := range devs {
-		if d.Current {
-			return deviceModes(devs)[d.ID] == 1
-		}
-	}
-	return false
+	return wantsSplit(st) && slices.ContainsFunc(devs, func(d Device) bool { return d.Current && deviceModes(devs)[d.ID] == 2 })
 }
 
 // Mixer runs the mixer process and keeps it up to date.

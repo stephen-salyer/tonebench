@@ -838,9 +838,9 @@ function renderApp(){
   $("appVolOut").textContent=v+"%"; $("appVol").setAttribute("aria-label","Volume of "+nameOf(who)); $("appReset").hidden=same&&v===100;
   const own=!same||v>100; h.className="hint"+(a?.failed&&own?" bad":"");
   h.textContent = a?.failed&&own ? "Windows doesn't allow this app its own sound right now, so it sounds like everything else."
-    : !own ? "" : S.mixLimits ? "The compressor or cut in the main preset also reaches this app on these headphones."
+    : !own ? (S.mixSplit ? "Everything has a compressor or a low or high cut on, so this app plays about a twentieth of a second later. For games, pick a preset without them for Everything." : "") : S.mixLimits ? "The compressor or cut in Everything also reaches this app while your sound goes through another audio program."
     : CHAT.test(who) ? "Streaming? Share the game's window, not the whole screen, or friends may hear their own voices."
-    : "Plays about a twentieth of a second later. For games, use Everything, which adds no delay.";
+    : "Plays about a twentieth of a second later. For games, use Everything"+(S.mixSplit?" with a preset that has no compressor or cuts":", which adds no delay")+".";
 }
 $("appVol").oninput=()=>{ let v=+$("appVol").value; if(Math.abs(v-100)<=5) $("appVol").value=v=100; entry().volume=v; $("appVolOut").textContent=v+"%"; dirtyAt=Date.now(); clearTimeout(sendTimer); sendTimer=setTimeout(send,100); };
 $("appReset").onclick=async()=>{ clearTimeout(sendTimer); sendTimer=null; mix=mix.filter(m=>lc(m.exe)!==lc(who)); $("appVol").blur(); base=""; sel=-1; adopt(await api("/api/mix",{mix})); };

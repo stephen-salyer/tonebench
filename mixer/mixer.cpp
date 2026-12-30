@@ -14,7 +14,8 @@
 //
 // CHAIN is: left gain, right gain, then b0 b1 b2 a1 a2 for each filter (48 kHz).
 // UNDO takes back what Equalizer APO will do to the result. MODE says whether it is
-// needed on a device: 0 no, 1 yes, 2 only if the device can't play around it.
+// needed on a device: 0 no, 1 yes, 2 yes, but only behind another program's device.
+// EXE can be * for all other programs that play on a device with mode 1.
 #include <windows.h>
 #include <audioclient.h>
 #include <audiopolicy.h>
@@ -46,7 +47,6 @@ using std::string;
 using std::vector;
 
 static const GUID kAudioClient = {0x1CB9AD4C, 0xDBFA, 0x4c32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
-static const GUID kAudioClient2 = {0x726778CD, 0xF60A, 0x4eda, {0x82, 0xDE, 0xE4, 0x76, 0x10, 0xCD, 0x78, 0xAA}};
 static const GUID kRender = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
 static const GUID kCapture = {0xC8ADBD64, 0xE71E, 0x48a0, {0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}};
 static const GUID kManager2 = {0x77AA99A0, 0x1BD6, 0x484F, {0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F}};
@@ -179,7 +179,7 @@ class Relay {
   std::atomic<float> hold{0};
   std::atomic<ULONGLONG> heard{GetTickCount64()}; // when the recording last had any sound
   std::atomic<long> gaps{0}, blocked{0};
-  std::atomic<bool> isRaw{false}, isDeaf{false};
+  std::atomic<bool> isDeaf{false};
   const int mode; const std::wstring title;
   Relay(DWORD p, std::wstring d, int m, std::wstring name, const Settings &s) : pid(p), device(d), mode(m), title(name), next_(s), changed_(true), t_([this] { main(); }) {}
   ~Relay() { stop = true; t_.join(); }
@@ -214,16 +214,11 @@ class Relay {
     TRY(c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 200000, 0, &f, 0));
     TRY(c->SetEventHandle(ev)); return c->GetService(kCapture, r.out());
   }
-  HRESULT play(Ref<IAudioClient> &c, Ref<IAudioRenderClient> &r, bool raw) {
+  HRESULT play(Ref<IAudioClient> &c, Ref<IAudioRenderClient> &r) {
     Ref<IMMDeviceEnumerator> e; Ref<IMMDevice> d;
     TRY(CoCreateInstance(kEnumClass, 0, CLSCTX_ALL, kEnum, e.out()));
     TRY(e->GetDevice(device.c_str(), (IMMDevice **)d.out()));
     TRY(d->Activate(kAudioClient, CLSCTX_ALL, 0, c.out()));
-    if (raw) {
-      Ref<IAudioClient2> c2; TRY(c->QueryInterface(kAudioClient2, c2.out()));
-      struct { UINT32 size; BOOL offload; int category, options; } p = {16, FALSE, 0, 1 /*raw*/};
-      TRY(c2->SetClientProperties((AudioClientProperties *)&p));
-    }
     WAVEFORMATEX f = format();
     TRY(c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 600000, 0, &f, 0));
     Ref<IAudioSessionControl> name; // for the Volume Mixer in Windows
@@ -240,8 +235,7 @@ class Relay {
     struct Event { HANDLE h = CreateEventW(0, 0, 0, 0); ~Event() { CloseHandle(h); } } ev;
     Ref<IAudioClient> in, out; Ref<IAudioCaptureClient> cap; Ref<IAudioRenderClient> ren;
     TRY(record(in, cap, ev.h));
-    isRaw = mode == 2 && SUCCEEDED(play(out, ren, true));
-    if (!isRaw) TRY(play(out, ren, false));
+    TRY(play(out, ren));
     UINT32 size; TRY(out->GetBufferSize(&size));
     DWORD task = 0; HANDLE pro = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
     TRY(in->Start());
@@ -280,7 +274,7 @@ class Relay {
         if (open && peak > c * 1.5f) { hush(150); blocked++; }
         bool want = open && GetTickCount64() >= quietUntil;
 
-        { std::lock_guard<std::mutex> l(m_); if (changed_) { old = std::move(now); now.reset(new Processor(next_, mode && !isRaw)); if (old) now->take(*old); changed_ = false; } }
+        { std::lock_guard<std::mutex> l(m_); if (changed_) { old = std::move(now); now.reset(new Processor(next_, mode != 0)); if (old) now->take(*old); changed_ = false; } }
         if (!want && volume == 0) { std::fill(s.begin(), s.end(), 0.f); }
         else {
           if (peak > c * 1.5f) { std::fill(s.begin(), s.end(), 0.f); volume = 0; want = false; }
@@ -339,7 +333,7 @@ static string quoted(const string &s) {
   string o = "\""; for (unsigned char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c >= 32) o += (char)c; } return o + '"';
 }
 
-struct Program { string exe, name; DWORD root = 0; };
+struct Program { string exe, name; DWORD root = 0; std::set<DWORD> above; }; // above: what started it
 
 static string fileName(DWORD pid) {
   HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); if (!h) return "";
@@ -370,6 +364,7 @@ static const Program &program(DWORD pid) {
   Program p; p.exe = all[pid].first; p.root = pid;
   // Browsers, Discord and Spotify play sound from a helper process.
   for (int i = 0; i < 8; i++) { DWORD up = all[p.root].second; if (!up || !all.count(up) || lower(all[up].first) != lower(p.exe)) break; p.root = up; }
+  for (DWORD up = all[p.root].second; up && all.count(up) && up != p.root && p.above.insert(up).second;) up = all[up].second;
   p.name = described(pid);
   if (p.name.empty()) p.name = p.exe.substr(0, p.exe.rfind('.'));
   return g_programs[pid] = p;
@@ -512,14 +507,23 @@ int main() {
     std::set<DWORD> alive; for (auto &s : all) alive.insert(s.pid);
     for (auto it = g_programs.begin(); it != g_programs.end();) if (alive.count(it->first)) ++it; else it = g_programs.erase(it); // Windows gives the numbers out again
 
+    // What a program should sound like. Recording one also records what it started, so
+    // * leaves out a launcher while its game has sound.
+    std::set<DWORD> starters; for (auto &s : all) starters.insert(s.program.above.begin(), s.program.above.end());
+    auto wanted = [&](const Session &s) {
+      auto w = want.find(lower(s.program.exe));
+      if (w == want.end() && modeOf(devs, s.device) == 1 && !starters.count(s.program.root)) w = want.find("*");
+      return w;
+    };
+
     // 1. Programs that need their own EQ, and where they play.
     std::map<string, std::pair<DWORD, std::wstring>> need;
-    std::map<string, string> names;
+    std::map<string, string> names; std::map<string, Settings> as;
     for (int pass = 0; pass < 3; pass++) for (auto &s : all) { // where it already is, if it still plays there; then playing ones
-      auto w = want.find(lower(s.program.exe)); string k = key(s.program);
-      if (w != want.end() && w->second.own && w->second.gain > 0 && (pass == 2 || s.playing) && !need.count(k)) {
+      auto w = wanted(s); string k = key(s.program);
+      if (w != want.end() && w->second.own && w->second.gain > 0 && (s.playing || (pass == 2 && (w->first != "*" || g_relays.count(k)))) && !need.count(k)) {
         if (!pass) { std::lock_guard<std::mutex> l(g_relays_lock); auto r = g_relays.find(k); if (r == g_relays.end() || r->second->device != s.device) continue; }
-        need[k] = {s.program.root, s.device}; names[k] = s.program.name;
+        need[k] = {s.program.root, s.device}; names[k] = s.program.name; as[k] = w->second;
       }
     }
     vector<std::unique_ptr<Relay>> ending;
@@ -528,7 +532,7 @@ int main() {
       for (auto it = g_relays.begin(); it != g_relays.end();) {
         auto n = need.find(it->first); Relay &r = *it->second;
         if (r.failed) retryAt[it->first] = ms + (r.isDeaf ? 60000 : 3000);
-        if (n == need.end() || r.failed || r.pid != n->second.first || r.device != n->second.second || r.mode != (want[exeOf(it->first)].own == 2 ? 0 : modeOf(devs, n->second.second))) {
+        if (n == need.end() || r.failed || r.pid != n->second.first || r.device != n->second.second || r.mode != (as[it->first].own == 2 ? 0 : modeOf(devs, n->second.second))) {
           r.open = false; readyAt.erase(it->first); ending.push_back(std::move(it->second)); it = g_relays.erase(it);
         } else ++it;
       }
@@ -538,8 +542,8 @@ int main() {
     for (auto &n : need) {
       std::lock_guard<std::mutex> l(g_relays_lock);
       auto &r = g_relays[n.first];
-      if (r) r->set(want[exeOf(n.first)]);
-      else if (ms >= retryAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, want[exeOf(n.first)].own == 2 ? 0 : modeOf(devs, n.second.second), wide(names[n.first]), want[exeOf(n.first)])); soon = true; }
+      if (r) r->set(as[n.first]);
+      else if (ms >= retryAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, as[n.first].own == 2 ? 0 : modeOf(devs, n.second.second), wide(names[n.first]), as[n.first])); soon = true; }
       if (!r) g_relays.erase(n.first);
     }
 
@@ -547,7 +551,7 @@ int main() {
     sessions.returnClosed();
     std::set<string> down, loudNow;
     for (auto &s : all) {
-      string e = lower(s.program.exe), k = key(s.program); auto w = want.find(e); float v = 1; Relay *r = nullptr;
+      string e = lower(s.program.exe), k = key(s.program); auto w = wanted(s); float v = 1; Relay *r = nullptr;
       { std::lock_guard<std::mutex> l(g_relays_lock); auto i = g_relays.find(k); if (i != g_relays.end()) r = i->second.get(); }
       if (w != want.end()) {
         v = std::min(1.f, w->second.gain);
@@ -586,8 +590,8 @@ int main() {
       string o = "{\"apps\":["; bool firstOne = true;
       for (auto &a : apps) {
         std::lock_guard<std::mutex> l(g_relays_lock); auto r = g_relays.find(key(a.second.first->program)); bool on = r != g_relays.end() && r->second->open; char more[160];
-        snprintf(more, sizeof more, ",\"playing\":%s,\"own\":%s,\"raw\":%s,\"hold\":%d,\"gaps\":%ld,\"blocked\":%ld,\"failed\":%s}", a.second.second ? "true" : "false", on ? "true" : "false",
-                 on && r->second->isRaw ? "true" : "false", on ? (int)(r->second->hold + .5f) : 0, on ? (long)r->second->gaps : 0, on ? (long)r->second->blocked : 0, ms < retryAt[key(a.second.first->program)] ? "true" : "false");
+        snprintf(more, sizeof more, ",\"playing\":%s,\"own\":%s,\"hold\":%d,\"gaps\":%ld,\"blocked\":%ld,\"failed\":%s}", a.second.second ? "true" : "false", on ? "true" : "false",
+                 on ? (int)(r->second->hold + .5f) : 0, on ? (long)r->second->gaps : 0, on ? (long)r->second->blocked : 0, ms < retryAt[key(a.second.first->program)] ? "true" : "false");
         o += string(firstOne ? "" : ",") + "{\"exe\":" + quoted(a.second.first->program.exe) + ",\"name\":" + quoted(a.second.first->program.name) + more; firstOne = false;
       }
       o += "]}"; if (o != said) { said = o; puts(o.c_str()); fflush(stdout); }

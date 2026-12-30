@@ -1104,19 +1104,15 @@ func requestQuit() {
 
 func updateDir() string { return filepath.Join(installDir(), "update") }
 
-// runUpdate starts the new version from a folder of its own. From there it does what
-// it does when started from a download: close this one, take its place and start.
-func runUpdate(exe []byte) error {
-	if err := os.MkdirAll(updateDir(), 0755); err != nil {
-		return err
+func openInBrowser(url string) error {
+	r, _, _ := shell32.NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(url))), 0, 0, 1)
+	if r <= 32 {
+		return errors.New("Couldn't open your browser. The new version is at " + url)
 	}
-	path := filepath.Join(updateDir(), "Tonebench.exe")
-	if err := os.WriteFile(path, exe, 0755); err != nil {
-		return err
-	}
-	return exec.Command(path).Start()
+	return nil
 }
 
+// cleanUpdate removes what the updater of 2.0.0-beta.5 left behind.
 func cleanUpdate() {
 	time.Sleep(10 * time.Second)
 	_ = os.RemoveAll(updateDir())

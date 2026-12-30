@@ -1304,8 +1304,8 @@ func (a *App) routes(token string) http.Handler {
 		}
 		snapshot(w)
 	})
-	api("/api/update/install", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.installUpdate(); err != nil {
+	api("/api/update/open", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.openUpdate(); err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}

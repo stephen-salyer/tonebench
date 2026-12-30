@@ -3,7 +3,7 @@
 ## 2.0.0-beta.6
 
 - Fixed: names of apps that weren't playing could jump to the middle of the window
-- Built in a way that antivirus programs are less likely to mistake for something harmful
+- Tonebench no longer downloads and runs updates by itself, which antivirus programs can mistake for malware. It tells you about a new version and opens its page
 
 ## 2.0.0-beta.5
 

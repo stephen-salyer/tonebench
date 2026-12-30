@@ -139,8 +139,8 @@ func startMixer() (io.WriteCloser, io.Reader, func() error, error) {
 
 func init() {
 	if u := os.Getenv("TONEBENCH_FAKE_UPDATES"); u != "" {
-		releasesURL, downloadPrefix = u, "http://127.0.0.1"
+		releasesURL = u
 	}
 }
-func runUpdate([]byte) error { return nil }
-func cleanUpdate()           {}
+func openInBrowser(string) error { return nil }
+func cleanUpdate()               {}

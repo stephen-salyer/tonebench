@@ -1,10 +1,6 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,19 +12,16 @@ import (
 	"time"
 )
 
-// Updates come from this project's own releases on GitHub, and nowhere else.
-var (
-	releasesURL    = "https://api.github.com/repos/stephen-salyer/tonebench/releases?per_page=15"
-	downloadPrefix = "https://github.com/stephen-salyer/tonebench/releases/download/"
-)
+// Tonebench only says that there is a new version, and opens its page in the
+// browser. It doesn't download or run one by itself: that is what malware does, and
+// antivirus programs treat it as such.
+var releasesURL = "https://api.github.com/repos/stephen-salyer/tonebench/releases?per_page=15"
 
-const maxUpdate = 64 << 20
+const releasePage = "https://github.com/stephen-salyer/tonebench/releases/tag/v"
 
 type Update struct {
 	Version string `json:"version"`
 	Notes   string `json:"notes"`
-	url     string
-	sha256  string
 }
 
 // newer compares versions such as 2.0.0-beta.4 and 2.0.0.
@@ -88,9 +81,7 @@ func findUpdate(current string) (*Update, error) {
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
+			Name string `json:"name"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
@@ -103,45 +94,13 @@ func findUpdate(current string) (*Update, error) {
 			continue
 		}
 		for _, f := range r.Assets { // none yet means GitHub is still building it
-			sum, ok := strings.CutPrefix(f.Digest, "sha256:")
-			if f.Name == "Tonebench-"+v+".zip" && ok && len(sum) == 64 && strings.HasPrefix(f.URL, downloadPrefix) {
+			if f.Name == "Tonebench-"+v+".zip" {
 				notes, _, _ := strings.Cut(r.Body, "```")
-				best = &Update{Version: v, Notes: strings.TrimSpace(notes), url: f.URL, sha256: strings.ToLower(sum)}
+				best = &Update{Version: v, Notes: strings.TrimSpace(notes)}
 			}
 		}
 	}
 	return best, nil
-}
-
-// download returns the new Tonebench.exe, after checking that it is the file that
-// GitHub lists for this release.
-func (u *Update) download() ([]byte, error) {
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Get(u.url)
-	if err != nil {
-		return nil, errors.New("Couldn't download the update. Check your internet connection and try again.")
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxUpdate+1))
-	if err != nil || resp.StatusCode != 200 || len(b) > maxUpdate {
-		return nil, errors.New("Couldn't download the update. Check your internet connection and try again.")
-	}
-	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != u.sha256 {
-		return nil, errors.New("The download isn't the file that was published, so it wasn't installed. Try again later.")
-	}
-	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil {
-		return nil, errors.New("The update can't be opened.")
-	}
-	f, err := z.Open("Tonebench.exe")
-	if err != nil {
-		return nil, errors.New("The update has no Tonebench.exe in it.")
-	}
-	defer f.Close()
-	exe, err := io.ReadAll(io.LimitReader(f, maxUpdate+1))
-	if err != nil || len(exe) > maxUpdate || !bytes.HasPrefix(exe, []byte("MZ")) {
-		return nil, errors.New("The update can't be opened.")
-	}
-	return exe, nil
 }
 
 func (a *App) checkUpdate() error {
@@ -159,25 +118,15 @@ func (a *App) checkUpdate() error {
 	return nil
 }
 
-// installUpdate starts the new version, which replaces this one and carries on.
-func (a *App) installUpdate() error {
+// openUpdate shows the new version's page in the user's own browser.
+func (a *App) openUpdate() error {
 	a.mu.Lock()
-	u, busy := a.update, a.busy
-	if u == nil || busy || a.install {
-		a.mu.Unlock()
-		return errors.New("There is no update to install right now.")
-	}
-	a.busy = true
+	u := a.update
 	a.mu.Unlock()
-	exe, err := u.download()
-	if err == nil {
-		err = runUpdate(exe)
+	if u == nil {
+		return errors.New("There is no newer version right now.")
 	}
-	a.mu.Lock()
-	a.busy = false
-	a.mu.Unlock()
-	log.Printf("update to %s: %v", u.Version, err)
-	return err
+	return openInBrowser(releasePage + u.Version)
 }
 
 // watchUpdates looks once a day, unless that is turned off.

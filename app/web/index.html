@@ -339,7 +339,7 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <p id="updText"></p>
   <ul id="updNotes"></ul>
   <p class="inErr" id="updErr" role="alert" hidden></p>
-  <div class="actions"><button class="btn" id="updLater">Not now</button><button class="btn main" id="updGo">Update and restart</button></div>
+  <div class="actions"><button class="btn" id="updLater">Not now</button><button class="btn main" id="updGo">Get it</button></div>
 </div></dialog>
 
 <dialog id="setDlg"><div class="dlg">
@@ -852,7 +852,7 @@ async function listen(){ // which apps have sound
 // ---------- updates ----------
 function renderUpdate(){ const u=S.update; $("ver").textContent=u?"Update to "+u.version:S.appVersion; $("ver").classList.toggle("new",!!u); $("ver").title=u?"See what's new":"Look for updates"; }
 function openUpdate(){
-  const u=S.update; $("updErr").hidden=true; $("updTitle").textContent="Tonebench "+u.version; $("updText").textContent=`You have ${S.appVersion}. Your presets and settings stay.`;
+  const u=S.update; $("updErr").hidden=true; $("updTitle").textContent="Tonebench "+u.version; $("updText").textContent=`You have ${S.appVersion}. Download the new one, unzip it and run Tonebench.exe. It replaces this version and keeps your presets and settings.`;
   $("updNotes").innerHTML=u.notes.split("\n").map(l=>l.replace(/^\s*[-*]\s+/,"").trim()).filter(Boolean).map(l=>`<li>${esc(l)}</li>`).join("");
   if(!$("updDlg").open) $("updDlg").showModal();
 }
@@ -865,11 +865,7 @@ async function lookForUpdate(btn){
 $("ver").onclick=()=>lookForUpdate($("ver"));
 $("updCheck").onclick=()=>lookForUpdate($("updCheck"));
 $("updLater").onclick=()=>$("updDlg").close();
-$("updGo").onclick=async()=>{
-  const b=$("updGo"); b.disabled=$("updLater").disabled=true; b.textContent="Downloading…"; $("updErr").hidden=true;
-  try{ await flush(); await api("/api/update/install",{}); b.textContent="Restarting…"; }
-  catch(e){ $("updErr").textContent=e.message.trim()||"The update didn't work. Try again."; $("updErr").hidden=false; b.disabled=$("updLater").disabled=false; b.textContent="Try again"; }
-};
+$("updGo").onclick=async()=>{ $("updErr").hidden=true; try{ await api("/api/update/open",{}); $("updDlg").close(); }catch(e){ $("updErr").textContent=e.message.trim(); $("updErr").hidden=false; } };
 $("updAuto").onchange=async()=>{ S=await api("/api/settings",{updateCheck:$("updAuto").checked}); version=S.version; };
 
 // ---------- apps ----------

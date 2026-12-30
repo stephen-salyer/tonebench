@@ -20,7 +20,7 @@ jobs:
         shell: bash
       - name: Virtual sound card
         uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
-      - run: python -m pip install --quiet numpy sounddevice
+      - run: python -m pip install --quiet numpy sounddevice psutil
       - name: Measure
         shell: pwsh
         run: ./experiments/per-app-eq/run.ps1

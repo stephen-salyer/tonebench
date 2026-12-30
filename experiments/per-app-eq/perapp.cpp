@@ -2,7 +2,7 @@
 //   perapp tone HZ SECONDS [raw]     plays a tone (HZ 0: a click every half second)
 //   perapp volume PID LEVEL MUTE     sets an app's level in the Volume Mixer
 //   perapp capture PID SECONDS FILE  records one app, as 32-bit float stereo 48 kHz
-//   perapp relay PID SECONDS GAIN HZ DB RAW   records it, amplifies, EQs, plays it
+//   perapp relay PID SECONDS GAIN RAW HZ DB [HZ DB ...]   records it, amplifies, EQs, plays it
 #define INITGUID
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -125,18 +125,23 @@ int main(int n, char **a) {
     while (GetTickCount64() - t0 < secs * 1000) { WaitForSingleObject(r.ev, 100); r.drain([&](std::vector<float> &s) { fwrite(s.data(), 4, s.size(), f); }); }
     fclose(f);
   } else if (m == 'r') {
-    double secs = atof(a[3]), gain = atof(a[4]), hz = atof(a[5]), db = atof(a[6]);
-    double A = pow(10, db / 40), w = 2 * M_PI * hz / 48000, al = sin(w) / 2, a0 = 1 + al / A; // peak, Q 1
-    double b0 = (1 + al * A) / a0, b1 = -2 * cos(w) / a0, b2 = (1 - al * A) / a0, a2 = (1 - al / A) / a0;
-    double z[2][2] = {}; std::deque<float> q; long gaps = 0; size_t most = 0; bool going = false;
-    Player p(atoi(a[7])); Recorder r(atoi(a[2]));
+    double secs = atof(a[3]), gain = atof(a[4]), in = 0, out = 0;
+    struct Peak { double b0, b1, b2, a2, z[2][2]; }; std::vector<Peak> eq;
+    for (int i = 6; i + 1 < n; i += 2) { // Q 1, the same formula Equalizer APO uses
+      double A = pow(10, atof(a[i + 1]) / 40), w = 2 * M_PI * atof(a[i]) / 48000, al = sin(w) / 2, a0 = 1 + al / A;
+      eq.push_back({(1 + al * A) / a0, -2 * cos(w) / a0, (1 - al * A) / a0, (1 - al / A) / a0, {}});
+    }
+std::deque<float> q; long gaps = 0; size_t most = 0; bool going = false;
+    Player p(atoi(a[5])); Recorder r(atoi(a[2]));
     p.fill([](float *b, UINT32 k) { ZeroMemory(b, k * 8); }); OK(p.c->Start());
     REFERENCE_TIME lat; p.c->GetStreamLatency(&lat); printf("buffer %u frames, stream latency %.1f ms\n", p.size, lat / 1e4);
     HANDLE both[2] = {r.ev, p.ev};
     while (GetTickCount64() - t0 < secs * 1000) {
       WaitForMultipleObjects(2, both, FALSE, 100);
       r.drain([&](std::vector<float> &s) { for (size_t i = 0; i < s.size(); i++) {
-        double x = s[i] * gain, *y = z[i & 1], o = b0 * x + y[0]; y[0] = b1 * x - b1 * o + y[1]; y[1] = b2 * x - a2 * o; q.push_back((float)o); } });
+        double x = s[i] * gain; in = fmax(in, fabs(x));
+        for (Peak &e : eq) { double *y = e.z[i & 1], o = e.b0 * x + y[0]; y[0] = e.b1 * x - e.b1 * o + y[1]; y[1] = e.b2 * x - e.a2 * o; x = o; }
+        out = fmax(out, fabs(x)); q.push_back((float)x); } });
       p.fill([&](float *b, UINT32 k) {
         if (!going && q.size() >= 960) going = true;             // start with 10 ms in hand
         while (q.size() > 2 * (k + 960)) q.pop_front(), q.pop_front(); // never drift behind
@@ -144,7 +149,7 @@ int main(int n, char **a) {
         for (UINT32 i = 0; i < 2 * k; i++) { if (going && !q.empty()) { b[i] = q.front(); q.pop_front(); } else b[i] = 0; } });
       if (q.size() > most) most = q.size();
     }
-    printf("gaps %ld, most waiting %.1f ms\n", gaps, most / 96.0);
+    printf("gaps %ld, most waiting %.1f ms, peak in %.3f out %.3f\n", gaps, most / 96.0, in, out);
   }
   return 0;
 }

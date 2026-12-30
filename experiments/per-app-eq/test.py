@@ -6,7 +6,9 @@ EXE, RATE = os.path.abspath("perapp.exe"), 48000
 api = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"])
 mic = next(i for i, d in enumerate(sd.query_devices()) if d["hostapi"] == api and d["max_input_channels"] and "CABLE Output" in d["name"])
 
-def start(*a): return subprocess.Popen([EXE, *map(str, a)], stdout=subprocess.PIPE, text=True)
+# Windows remembers the volume of a program file, so the player is a separate one.
+import shutil; shutil.copy(EXE, "player.exe")
+def start(*a): return subprocess.Popen([os.path.abspath("player.exe") if a[0] == "relay" else EXE, *map(str, a)], stdout=subprocess.PIPE, text=True)
 def done(p):
     out = p.communicate(timeout=60)[0].strip()
     return f"[{p.returncode}] {out}"
@@ -51,15 +53,16 @@ game, chat = start("tone", 200, 120), start("tone", 4000, 120); time.sleep(2)
 eq([]); h = hear(); base = level(h, 200), level(h, 4000); print("   no EQ:                     game", base[0], " chat", base[1])
 eq([(200, -12), (4000, -12)]); h = hear(); print("   Tonebench -12 on both:     game", level(h, 200) - base[0], " chat", level(h, 4000) - base[1])
 V = 0.001
-for raw in (0, 1):
-    volume(chat, V, 0); rel = start("relay", chat.pid, 8, 1 / V, 4000, 6, raw); time.sleep(2.5); h = hear(3); out = done(rel)
-    print(f"   chat relayed with +6, {'raw   ' if raw else 'normal'}: game {level(h, 200) - base[0]:.1f}  chat {level(h, 4000) - base[1]:.1f}   ({out})")
+for name, raw, undo in [("normal", 0, 0), ("normal, undoing game EQ", 0, 1), ("raw", 1, 0)]:
+    fx = [4000, 6] + ([200, 12, 4000, 12] if undo else [])
+    volume(chat, V, 0); rel = start("relay", chat.pid, 8, 1 / V, raw, *fx); time.sleep(2.5); h = hear(3); out = done(rel)
+    print(f"   chat with its own +6, {name}: game {level(h, 200) - base[0]:.1f}  chat {level(h, 4000) - base[1]:.1f}   ({out})")
 volume(chat, 1, 0); chat.kill(); game.kill(); eq([])
 
 print("\n3. Delay added to the relayed app")
 click = start("tone", 0, 60); time.sleep(2)
 for raw in (0, 1):
-    volume(click, 0.02, 0); rel = start("relay", click.pid, 9, 50, 1000, 0, raw); time.sleep(3); h = abs(hear(4)); out = done(rel)
+    volume(click, 0.02, 0); rel = start("relay", click.pid, 9, 50, raw); time.sleep(3); h = abs(hear(4)); out = done(rel)
     if h.max() < .05: print("   nothing heard", out); continue
     d, i = [], 0
     while i < len(h):
@@ -70,3 +73,20 @@ for raw in (0, 1):
         else: i += 1
     print(f"   {'raw   ' if raw else 'normal'}: {np.round(d, 1)} ms   ({out})")
 volume(click, 1, 0); click.kill()
+
+print("\n4. A real browser (Discord is built on the same engine)")
+import psutil, wave
+t = np.arange(RATE * 60) / RATE
+with wave.open("tone.wav", "wb") as f:
+    f.setparams((1, 2, RATE, 0, "NONE", "")); f.writeframes((3277 * np.sin(2 * np.pi * 1000 * t)).astype("<i2").tobytes())
+open("tone.html", "w").write('<audio src="tone.wav" autoplay loop></audio>')
+edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+b = subprocess.Popen([edge, "--user-data-dir=" + os.path.abspath("edge"), "--no-first-run", "--autoplay-policy=no-user-gesture-required", "file:///" + os.path.abspath("tone.html").replace(os.sep, "/")])
+time.sleep(12); tree = [b, *psutil.Process(b.pid).children(recursive=True)]
+print("   plays at", level(hear(), 1000), "dB,", len(tree), "processes")
+hit = [p for p in tree if done(start("volume", p.pid, V, 0)).startswith("[0]")]
+print("   volume belongs to process", [tree.index(p) for p in hit])
+print("   turned down:", level(hear(), 1000), "dB")
+rel = start("relay", b.pid, 8, 1 / V, 0, 1000, -6); time.sleep(2.5); h = hear(3); print("   replayed with its own -6:", level(h, 1000), "dB  ", done(rel))
+for p in hit: volume(p, 1, 0)
+b.kill()

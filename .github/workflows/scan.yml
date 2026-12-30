@@ -1,0 +1,32 @@
+name: Defender scan
+on:
+  push:
+    branches: [scan]
+permissions:
+  contents: read
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix: { what: [beta4, beta5, new] }
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: stable, check-latest: true, cache: false }
+      - run: ./build.sh
+        shell: bash
+      - shell: pwsh
+        timeout-minutes: 4
+        run: |
+          mkdir C:\scan | Out-Null
+          $v = '${{ matrix.what }}'
+          if ($v -eq 'new') { Compress-Archive dist\Tonebench.exe C:\scan\t.zip } else { $n = $v.Substring(4); curl.exe -sSL -o C:\scan\t.zip "https://github.com/stephen-salyer/tonebench/releases/download/v2.0.0-beta.$n/Tonebench-2.0.0-beta.$n.zip" }
+          "online check"; Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendAllSamples -CloudBlockLevel High -ErrorAction Continue
+          (Get-MpPreference).MAPSReporting
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          $j = Start-Process $mp -ArgumentList '-Scan', '-ScanType', '3', '-File', 'C:\scan', '-DisableRemediation' -NoNewWindow -PassThru -RedirectStandardOutput C:\out.txt
+          if (-not $j.WaitForExit(150000)) { 'TIMEOUT'; $j.Kill() }
+          "RESULT $v"; Get-Content C:\out.txt
+          exit 0

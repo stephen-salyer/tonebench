@@ -60,6 +60,7 @@ func TestMixText(t *testing.T) {
 		{Exe: "DISCORD.exe", Volume: 10},
 		{Exe: "bad\tname.exe", Volume: 10},
 	})}
+	st.Sound.Dyn.On = false
 	lines := strings.Split(strings.TrimSpace(mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true}}, true)), "\n")
 	want := []string{"begin", "dev\t{a}\t1", "app\tDiscord.exe\t1.5\t1\t", "app\tspotify.exe\t0.4\t0\t1 1\t1 1\t-", "app\tvlc.exe\t1.7\t2\t1 1\t1 1\t-", "app\tgone.exe\t1\t0\t1 1\t1 1\t-", "end"}
 	if len(lines) != len(want) {

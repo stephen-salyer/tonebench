@@ -95,7 +95,7 @@ c.kill()
 def ask(path, body):
     tok, addr = open(os.environ["APPDATA"] + r"\Tonebench\session").read().split()
     for left in (2, 1, 0): # Tonebench may answer and hang up before Python has sent everything
-        try: return json.load(urllib.request.urlopen(urllib.request.Request(f"http://{addr}{path}", json.dumps(body).encode(), {"X-Token": tok, "Content-Type": "application/json"}), timeout=60))
+        try: return json.load(urllib.request.urlopen(urllib.request.Request(f"http://{addr}{path}", json.dumps(body).encode() if body else None, {"X-Token": tok, "Content-Type": "application/json"}), timeout=60))
         except ConnectionError:
             if not left: raise
 def eq(bands):

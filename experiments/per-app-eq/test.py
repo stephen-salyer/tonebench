@@ -19,16 +19,19 @@ def peak(f, db, q=1):
     A, w = 10 ** (db / 40), 2 * math.pi * f / RATE; al = math.sin(w) / 2 / q; a0 = 1 + al / A
     return [(1 + al * A) / a0, -2 * math.cos(w) / a0, (1 - al * A) / a0, -2 * math.cos(w) / a0, (1 - al / A) / a0]
 def chain(*f): return " ".join(map(str, [1, 1, *sum((peak(*x) for x in f), [])]))
+import winreg
+with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render") as k: DEVICES = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
 class Mixer:
     def __init__(s, **env): s.p = subprocess.Popen(["mixer.exe"], stdin=subprocess.PIPE, stdout=open("mixer.log", "w"), stderr=subprocess.STDOUT, text=True, env={**os.environ, **env}); s.say("watch 1")
     def say(s, t): s.p.stdin.write(t + "\n"); s.p.stdin.flush()
+    mode = 0
     def set(s, *apps, wait=2):
-        s.say("begin\n" + "".join("\t".join(map(str, ["app", e + ".exe", g, own, raw, ch, un, dyn])) + "\n" for e, g, own, raw, ch, un, dyn in apps) + "end"); time.sleep(wait)
+        s.say("begin\n" + "".join(f"dev\t{d}\t{s.mode}\n" for d in DEVICES) + "".join("\t".join(map(str, ["app", e + ".exe", g, own, ch, un, dyn])) + "\n" for e, g, own, ch, un, dyn in apps) + "end"); time.sleep(wait)
     def info(s, e): return next((a for a in json.loads(open("mixer.log").read().splitlines()[-1])["apps"] if a["exe"] == e + ".exe"), {})
     def close(s): s.p.stdin.close(); s.p.wait(5); time.sleep(.5)
 FLAT = chain()
-def own(e, g=1, raw=0, ch=FLAT, un=FLAT, dyn="-"): return e, g, 1, raw, ch, un, dyn
-def vol(e, g): return e, g, 0, 0, FLAT, FLAT, "-"
+def own(e, g=1, ch=FLAT, un=FLAT, dyn="-"): return e, g, 1, ch, un, dyn
+def vol(e, g): return e, g, 0, FLAT, FLAT, "-"
 
 print("Windows", sys.getwindowsversion().build)
 print("\n1. Volume only"); m = Mixer(); c = app("chat", "tone", 1000, 90)
@@ -44,6 +47,9 @@ print("\n3. When something goes wrong"); m.set(own("chat")); m.close(); check(ab
 m = Mixer(); m.set(own("chat")); m.p.kill(); time.sleep(.5); print("   mixer killed: heard", level(hear(), 1000))
 m = Mixer(); time.sleep(2); check(abs(level(hear(), 1000) - base) < .5, "the next start brings the volume back"); 
 m.set(own("chat")); m.p.kill(); c.kill(); time.sleep(1); c = app("chat", "tone", 1000, 60); print("   mixer killed and program restarted: heard", level(hear(), 1000)); 
+m = Mixer(); m.set(own("chat")); c.kill(); time.sleep(1.5); m.close(); c = app("chat", "tone", 1000, 90); check(abs(level(hear(), 1000) - base) < .5, f"program closed with its own EQ, Tonebench gone, program starts: normal ({level(hear(), 1000)})")
+m = Mixer(); m.set(own("chat")); c.kill(); c = app("chat", "tone", 1000, 90); check(abs(level(hear(), 1000) - base) < .5, "program restarts while Tonebench runs: normal")
+m.set(vol("chat", .25)); c.kill(); time.sleep(1.5); m.close(); c = app("chat", "tone", 1000, 90); check(abs(level(hear(), 1000) - base) < .5, "the same with only a volume")
 m = Mixer(); m.set(own("chat")); c2 = app("chat", "tone", 3000, 20); time.sleep(1); h = hear(); check(abs(level(h, 1000) - base) < .5 and abs(level(h, 3000) - base) < 1, f"two copies of one program both play ({level(h, 1000)}, {level(h, 3000)})")
 c2.kill(); c.kill(); m.set()
 for quiet in (0, 1):
@@ -60,7 +66,7 @@ def clicks(h):
             i += 12000
         else: i += 1
     return np.round(d, 1)
-for margin in (24, 144, 288, 480):
+for margin in (48, 96, 144, 144):
     m = Mixer(TB_MARGIN=str(margin)); m.set(own("click"), wait=1.5); h = abs(hear(20, 0)); d = clicks(h)
     print(f"   margin {margin / 48:.1f} ms: delay {sorted(set(d))[:4]} ... {max(d) if len(d) else None} ms over {len(d)} clicks  {m.info('click')}"); m.close()
 c.kill()
@@ -75,10 +81,10 @@ def eq(bands):
     ask("/api/sound", dict(sound=s, enabled=True, active="")); time.sleep(2)
 g, c, m = app("game", "tone", 200, 60), app("chat", "tone", 4000, 60), Mixer(); eq([]); h = hear(); b1, b2 = level(h, 200), level(h, 4000)
 eq([(200, -12), (4000, -12)]); undo = chain((200, 12), (4000, 12))
-for raw in (0, 1):
-    m.set(own("chat", raw=raw, ch=chain((4000, 6)), un=undo)); h = hear(); x, y = level(h, 200) - b1, level(h, 4000) - b2
+for raw in (1, 2):
+    m.mode = raw; m.set(own("chat", ch=chain((4000, 6)), un=undo)); h = hear(); x, y = level(h, 200) - b1, level(h, 4000) - b2
     check(abs(x + 12) < .5 and abs(y - 6) < .5, f"game {x:.1f} (-12), chat {y:.1f} (+6), raw {m.info('chat').get('raw')}")
-eq([]); g.kill(); c.kill(); m.set()
+eq([]); g.kill(); c.kill(); m.mode = 0; m.set()
 
 print("\n6. A real browser")
 t = np.arange(RATE * 60) / RATE

@@ -4,7 +4,7 @@ A good-looking equalizer and compressor for Windows, with presets that switch by
 
 ![The Tonebench window: presets on the left, the EQ wrapped around a dial, and settings on the right](docs/screenshot.png)
 
-> **This is a beta.** It has been tested on very few PCs so far. If something sounds wrong, press **Ctrl+Alt+0** to turn processing off, and please [report it](../../issues).
+> **Tonebench is new** and has been tried on few PCs so far. If something sounds wrong, press **Ctrl+Alt+0** to turn processing off, and please [report it](../../issues).
 
 ## Features
 

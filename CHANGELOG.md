@@ -1,9 +1,19 @@
 # Changelog
 
-## 2.0.0-beta.6
+## 2.0.0
 
-- Fixed: names of apps that weren't playing could jump to the middle of the window
-- Tonebench no longer downloads and runs updates by itself, which antivirus programs can mistake for malware. It tells you about a new version and opens its page
+The first full release. New since 1.5:
+
+- **EQ for each app.** Your apps are in a row at the top. Click one to give it its own preset, EQ and volume. No virtual cable or driver needed
+- **One-click install.** Tonebench installs Equalizer APO and turns it on for your headphones
+- **Devices.** Turn Tonebench on or off for each device. Works alongside Razer, SteelSeries Sonar, Voicemeeter and similar programs
+- **A new look** with an EQ dial and three color themes
+- **Update notice.** Tonebench tells you when there is a new version and opens its page
+
+Changed since 2.0.0-beta.5:
+
+- Names of apps that weren't playing no longer jump to the middle of the window
+- Tonebench no longer downloads and runs updates by itself, which antivirus programs can mistake for malware
 
 ## 2.0.0-beta.5
 

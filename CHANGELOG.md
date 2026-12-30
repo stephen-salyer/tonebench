@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0-beta.6
+
+- Fixed: names of apps that weren't playing could jump to the middle of the window
+- Built in a way that antivirus programs are less likely to mistake for something harmful
+
 ## 2.0.0-beta.5
 
 - New: your apps are in a row at the top. Click one, and the dial, presets and volume all work on that app. This replaces the Mix window

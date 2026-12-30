@@ -34,6 +34,7 @@ def own(e, g=1, ch=FLAT, un=FLAT, dyn="-"): return e, g, 1, ch, un, dyn
 def vol(e, g): return e, g, 0, FLAT, FLAT, "-"
 
 print("Windows", sys.getwindowsversion().build)
+subprocess.run(["taskkill", "/F", "/IM", "Tonebench.exe"], capture_output=True); time.sleep(3) # only one mixer can run
 print("\n1. Volume only"); m = Mixer(); c = app("chat", "tone", 1000, 90)
 base = level(hear(), 1000); m.set(vol("chat", .25)); check(abs(level(hear(), 1000) - base + 12) < .5, f"quarter volume is -12 dB")
 m.set(); check(abs(level(hear(), 1000) - base) < .5, "and back")
@@ -117,6 +118,7 @@ print("\n7. Through Tonebench itself")
 def mix(*apps): r = ask("/api/mix", dict(mix=[dict(exe=e + ".exe", name=e, volume=v, preset=p) for e, v, p in apps])); time.sleep(3); return r
 def run_value(): return subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Tonebench Mix"], capture_output=True).returncode == 0
 APP = os.environ["LOCALAPPDATA"] + r"\Programs\Tonebench"
+subprocess.Popen([APP + r"\Tonebench.exe", "--background"]); time.sleep(8)
 g, c = app("game", "tone", 200, 170), app("chat", "tone", 4000, 170); eq([]); h = hear(); b1, b2 = level(h, 200), level(h, 4000)
 apps = [a["exe"] for a in ask("/api/mix/apps", {})]; check({"game.exe", "chat.exe"} <= set(apps), f"lists the programs with sound: {apps}")
 eq([(200, -12), (4000, -12)]); mix(("chat", 50, "Flat"))

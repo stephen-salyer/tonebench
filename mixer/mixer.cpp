@@ -499,6 +499,10 @@ int main() {
   g_wake = CreateEventW(0, 0, 0, 0);
   SetConsoleCtrlHandler(ending, TRUE);
   std::thread(readSettings).detach();
+  // Two of these would undo each other's volumes. During an update the old one may
+  // still be finishing.
+  HANDLE only = CreateMutexW(0, FALSE, L"Local\\TonebenchMixer");
+  for (DWORD r; (r = WaitForSingleObject(only, 200)) != WAIT_OBJECT_0 && r != WAIT_ABANDONED;) { std::lock_guard<std::mutex> l(g_lock); if (g_quit) ExitProcess(0); }
   Sessions sessions; string said; std::map<string, ULONGLONG> retryAt, readyAt; std::set<string> touched;
   for (;;) {
     std::map<string, Settings> want; std::map<string, int> devs; bool quit, watch;

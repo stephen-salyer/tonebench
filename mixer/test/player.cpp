@@ -67,6 +67,8 @@ int main(int n, char **a) {
         float x = hz ? (float)(0.1 * sin(2 * M_PI * hz * i / 48000)) : (i % 24000 < 24 ? 0.5f : 0.f); b[2 * j] = b[2 * j + 1] = x; } });
       WaitForSingleObject(p.ev, 100);
     }
+  } else if (m == 'n') { // n: opens a new, silent stream over and over, as notifications do
+    while (GetTickCount64() - t0 < atof(a[3]) * 1000) { Player p(false, true); OK(p.c->Start()); Sleep(300); p.c->Stop(); p.r->Release(); p.c->Release(); }
   } else if (m == 'b') { // b HZ SECONDS: a tone, joined after 5 s by a second, louder stream of its own
     double hz = atof(a[2]), secs = atof(a[3]); Player p(false); long i = 0, k2 = 0; OK(p.c->Start()); Player *q = 0;
     while (GetTickCount64() - t0 < secs * 1000) {

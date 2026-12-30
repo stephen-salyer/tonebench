@@ -301,7 +301,9 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <div id="mixList"></div>
   <p class="note" id="mixOff" hidden>Sound processing is off, so the mix is off too.</p>
   <p class="note" id="mixLimit" hidden>The main preset uses a compressor or a cut. On these headphones that part also reaches apps with their own EQ.</p>
-  <p class="note">An app with its own EQ, or above 100%, plays about a twentieth of a second later. That's fine for voice chat and music. For the game itself, use the dial or Apps, which add no delay. While you share such an app's sound in Discord or OBS, others may hear it very quietly.</p>
+  <p class="note">An app with its own EQ, or above 100%, plays about a twentieth of a second later. That's fine for voice chat and music. For the game itself, use the dial or Apps, which add no delay.</p>
+  <p class="note"><b>Streaming on Discord?</b> Share the game's window, not the whole screen. With the whole screen, friends in the mix can hear their own voices back.</p>
+  <p class="note">While the mix is in use, Tonebench starts with Windows, so that no app is left quiet.</p>
   <div class="actions"><button class="btn main" id="mixDone">Done</button></div>
 </div></dialog>
 
@@ -779,7 +781,7 @@ function mixRows(){ // apps in the mix first, then others that have sound
 }
 function mixState(exe){
   const a=sounding.find(a=>a.exe.toLowerCase()===exe.toLowerCase()), m=mixOf(exe);
-  if(a?.failed) return ["Windows didn't allow its own EQ, trying again","bad"];
+  if(a?.failed) return ["Windows doesn't allow its own EQ right now, so it uses the dial","bad"];
   if(!a) return ["Not running",""];
   return [(a.playing?"Playing":"Quiet right now")+(a.own&&m?.preset?", own EQ on":""),""];
 }

@@ -111,12 +111,16 @@ func deviceModes(devs []Device) map[string]int {
 	return out
 }
 
-// mixText is everything the mixer has to know. See mixer/mixer.cpp for the format.
-func mixText(st State, find func(string) (Preset, bool), devs []Device) string {
+// mixText is everything the mixer has to know. live says whether Equalizer APO uses
+// the main preset at all. See mixer/mixer.cpp for the format.
+func mixText(st State, find func(string) (Preset, bool), devs []Device, live bool) string {
 	var sb strings.Builder
 	sb.WriteString("begin\n")
 	if st.Enabled {
 		for id, m := range deviceModes(devs) {
+			if !live {
+				m = 0
+			}
 			fmt.Fprintf(&sb, "dev\t%s\t%d\n", id, m)
 		}
 		flat := chain(0, 0, nil, false)
@@ -318,5 +322,5 @@ func (a *App) mixLocked() {
 	if len(a.state.Mix) > 0 {
 		a.state.MixUsed = true
 	}
-	a.mix.set(mixText(a.state, a.findPreset, a.devices), a.state.MixUsed)
+	a.mix.set(mixText(a.state, a.findPreset, a.devices, a.apo.Found && a.apo.Link == linkOK), a.state.MixUsed)
 }

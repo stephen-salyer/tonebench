@@ -35,6 +35,8 @@ An Equalizer APO from before version 1.4 is updated during setup. Its settings a
 - Everything that isn't in the mix uses the preset on the dial, with no added delay. Keep the game there.
 - An app with its own preset, or above 100%, plays about 45 to 55 ms later. That's fine for chat and music, but video can look slightly out of sync.
 - To do this, Tonebench turns the app down until you can't hear it and plays a processed copy. If you share that app's sound in Discord or OBS, others may hear it very quietly.
+- When you stream in Discord, share the game's window, not the whole screen. With the whole screen, Discord also picks up Tonebench's copy of the voices, and friends can hear themselves.
+- A few apps don't let Windows pick up their sound. They keep using the preset on the dial.
 - Closing Tonebench gives every app its normal volume back. While the mix is in use Tonebench starts with Windows, so no app stays quiet after a power cut.
 - It needs a recent Windows 10 or Windows 11.
 

@@ -463,6 +463,7 @@ func (a *App) applyLocked() {
 	if a.apo.Link == linkFree && a.state.Enabled {
 		a.linkLocked(false)
 	}
+	a.mixLocked()
 }
 
 // linkLocked makes Equalizer APO use Tonebench's file. Caller holds a.mu.
@@ -471,6 +472,7 @@ func (a *App) linkLocked(keep bool) {
 		a.lastError = "Couldn't change Equalizer APO's config: " + err.Error()
 	}
 	a.apo.Link = checkLink(a.apo.ConfigDir)
+	a.mixLocked()
 }
 
 // watchDevice notices when sound moves to another device, or when a driver or
@@ -624,6 +626,7 @@ func (a *App) watchLink() {
 	if now == linkFree && a.state.Enabled {
 		a.linkLocked(false)
 	}
+	a.mixLocked()
 	a.version++
 }
 
@@ -1105,6 +1108,14 @@ func (a *App) routes(token string) http.Handler {
 		if a.state.Active == body.Name {
 			a.state.Active = ""
 		}
+		if _, still := a.findPreset(body.Name); !still {
+			for i := range a.state.Mix {
+				if a.state.Mix[i].Preset == body.Name {
+					a.state.Mix[i].Preset = ""
+				}
+			}
+			a.state.Mix = cleanMix(a.state.Mix)
+		}
 		a.applyLocked()
 		a.mu.Unlock()
 		snapshot(w)
@@ -1445,6 +1456,9 @@ func main() {
 	}
 	a.setDevicesLocked(devs)
 	a.applyLocked()
+	if len(a.state.Mix) > 0 && !installing {
+		_ = setMixStart(true)
+	}
 	a.mu.Unlock()
 
 	srv := &http.Server{Handler: a.routes(token), ReadHeaderTimeout: 5 * time.Second}

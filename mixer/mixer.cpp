@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,12 +53,15 @@ static const GUID kManager2 = {0x77AA99A0, 0x1BD6, 0x484F, {0x8B, 0xC7, 0x2C, 0x
 static const GUID kControl2 = {0xbfb7ff88, 0x7239, 0x4fc9, {0x8f, 0xa2, 0x07, 0xc9, 0x50, 0xbe, 0x9c, 0x6d}};
 static const GUID kControl = {0xF4B1A599, 0x7266, 0x4319, {0xA8, 0xCA, 0xE7, 0x0A, 0xCB, 0x11, 0xE8, 0xCD}};
 static const GUID kChannels = {0x1C158861, 0xB533, 0x4B30, {0xB1, 0xCF, 0xE8, 0x53, 0xE5, 0x1C, 0x59, 0xB8}};
+static const GUID kMeter = {0xC02216F6, 0x8C67, 0x4B5B, {0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64}};
 static const GUID kNotify = {0x641DD20B, 0x4D41, 0x49CC, {0xAB, 0xA3, 0x17, 0x4B, 0x94, 0x77, 0xBB, 0x08}};
 static const GUID kHandler = {0x41D949AB, 0x9862, 0x444A, {0x80, 0xF6, 0xC2, 0x61, 0x33, 0x4D, 0xA5, 0xEB}};
 static const GUID kAgile = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 static const GUID kEnumClass = {0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
 static const GUID kEnum = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
 static const GUID kUnknown = {0, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
+
+struct Meter : IUnknown { virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float *peak) = 0; }; // IAudioMeterInformation, missing in MinGW
 
 template <class T> struct Ref { // owns one COM reference
   T *p = nullptr;
@@ -72,7 +76,7 @@ template <class T> struct Ref { // owns one COM reference
 };
 
 static const int kRate = 48000;
-static const float kCut = 0.003f; // -50 dB: how far a program with its own EQ is turned down
+static const float kCut = 0.0003f; // -70 dB: how far a program with its own EQ is turned down
 
 static WAVEFORMATEX format() {
   WAVEFORMATEX f = {};
@@ -105,7 +109,7 @@ struct Settings {
 class Processor {
   struct Filter { std::array<double, 5> c; double z[2][2] = {}; };
   vector<Filter> f_;
-  float gain_[2] = {1, 1}, loud_ = 1;
+  float gain_[2] = {1, 1}, loud_ = 1, target_ = 1;
   TbDynamics dyn_, guard_; // guard: a limiter, for programs made louder
   size_t before_ = 0; // filters in front of the compressor
  public:
@@ -115,7 +119,7 @@ class Processor {
     before_ = f_.size();
     for (auto &x : u.filters) f_.push_back({x});
     pre_[0] = c.left; pre_[1] = c.right;
-    gain_[0] = u.left; gain_[1] = u.right; loud_ = s.gain;
+    gain_[0] = u.left; gain_[1] = u.right; loud_ = target_ = s.gain;
     tb_init(&guard_, kRate); guard_.s.threshold = 0; guard_.s.ratio = 1; guard_.s.makeup_db = 0; guard_.s.ceiling_db = 0; tb_update(&guard_);
     tb_init(&dyn_, kRate);
     dyn_.s.enabled = 0;
@@ -123,6 +127,10 @@ class Processor {
     tb_update(&dyn_);
   }
   float pre_[2] = {1, 1};
+  void take(const Processor &o) { // go on from where the last settings were
+    loud_ = o.loud_; guard_.lim_gain = o.guard_.lim_gain; dyn_.gr_db = o.dyn_.gr_db; dyn_.lim_gain = o.dyn_.lim_gain;
+    if (f_.size() == o.f_.size() && before_ == o.before_) for (size_t i = 0; i < f_.size(); i++) memcpy(f_[i].z, o.f_[i].z, sizeof f_[i].z);
+  }
   void run(float *b, size_t frames, float boost) {
     vector<float> l(frames), r(frames);
     for (size_t i = 0; i < frames; i++) {
@@ -130,7 +138,7 @@ class Processor {
       r[i] = (float)filter(0, before_, 1, b[2 * i + 1] * (double)boost * pre_[1]);
     }
     tb_process(&dyn_, l.data(), r.data(), l.data(), r.data(), (int)frames);
-    for (size_t i = 0; i < frames; i++) l[i] *= loud_, r[i] *= loud_;
+    for (size_t i = 0; i < frames; i++) { loud_ += (target_ - loud_) * 0.002f; l[i] *= loud_; r[i] *= loud_; }
     tb_process(&guard_, l.data(), r.data(), l.data(), r.data(), (int)frames);
     for (size_t i = 0; i < frames; i++) {
       b[2 * i] = (float)filter(before_, f_.size(), 0, l[i]) * gain_[0];
@@ -168,9 +176,10 @@ class Relay {
   std::atomic<bool> stop{false}, failed{false}, ready{false}; // ready: recording; the program can be turned down
   std::atomic<bool> open{false};                              // the program is turned down; may be heard
   std::atomic<ULONGLONG> quietUntil{0};
-  std::atomic<float> cut{kCut}, hold{0};
+  std::atomic<float> hold{0};
+  std::atomic<ULONGLONG> heard{GetTickCount64()}; // when the recording last had any sound
   std::atomic<long> gaps{0}, blocked{0};
-  std::atomic<bool> isRaw{false};
+  std::atomic<bool> isRaw{false}, isDeaf{false};
   const int mode; const std::wstring title;
   Relay(DWORD p, std::wstring d, int m, std::wstring name, const Settings &s) : pid(p), device(d), mode(m), title(name), next_(s), changed_(true), t_([this] { main(); }) {}
   ~Relay() { stop = true; t_.join(); }
@@ -217,7 +226,12 @@ class Relay {
     WAVEFORMATEX f = format();
     TRY(c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 600000, 0, &f, 0));
     Ref<IAudioSessionControl> name; // for the Volume Mixer in Windows
-    if (SUCCEEDED(c->GetService(kControl, name.out()))) name->SetDisplayName((title + L" (Tonebench)").c_str(), 0);
+    if (SUCCEEDED(c->GetService(kControl, name.out()))) {
+      name->SetDisplayName((title + L" (Tonebench)").c_str(), 0);
+      // During calls Windows turns down everything but the call. That would hit the
+      // call itself here, and other programs twice: they are turned down already.
+      Ref<IAudioSessionControl2> c2; if (SUCCEEDED(name->QueryInterface(kControl2, c2.out()))) c2->SetDuckingPreference(TRUE);
+    }
     return c->GetService(kRender, r.out());
   }
 
@@ -235,6 +249,7 @@ class Relay {
     // What waits in the playback buffer is the delay added here. Start low, and
     // keep more only on PCs where that isn't enough.
     static const int first = getenv("TB_MARGIN") ? atoi(getenv("TB_MARGIN")) : 144;
+    static const bool deaf = getenv("TB_DEAF"); // for the tests: a program that can't be recorded
     UINT32 margin = first;
     std::unique_ptr<Processor> now, old;
     bool playing = false; float volume = 0; // fades in and out
@@ -255,11 +270,13 @@ class Relay {
 
         // Louder than a turned-down program can be: something of it isn't turned
         // down yet. Bringing that up would be a blast, so say nothing for a while.
-        float peak = 0, c = cut; for (float x : s) peak = std::max(peak, fabsf(x));
+        if (deaf) std::fill(s.begin(), s.end(), 0.f);
+        float peak = 0; const float c = kCut; for (float x : s) peak = std::max(peak, fabsf(x));
+        if (peak > 0) heard = GetTickCount64();
         if (open && peak > c * 1.5f) { hush(150); blocked++; }
         bool want = open && GetTickCount64() >= quietUntil;
 
-        { std::lock_guard<std::mutex> l(m_); if (changed_) { old = std::move(now); now.reset(new Processor(next_, mode && !isRaw)); changed_ = false; } }
+        { std::lock_guard<std::mutex> l(m_); if (changed_) { old = std::move(now); now.reset(new Processor(next_, mode && !isRaw)); if (old) now->take(*old); changed_ = false; } }
         if (!want && volume == 0) { std::fill(s.begin(), s.end(), 0.f); }
         else {
           if (peak > c * 1.5f) { std::fill(s.begin(), s.end(), 0.f); volume = 0; want = false; }
@@ -317,6 +334,12 @@ static string quoted(const string &s) {
 
 struct Program { string exe, name; DWORD root = 0; };
 
+static string fileName(DWORD pid) {
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); if (!h) return "";
+  wchar_t path[1024]; DWORD n = 1024; BOOL ok = QueryFullProcessImageNameW(h, 0, path, &n); CloseHandle(h); if (!ok) return "";
+  wchar_t *name = wcsrchr(path, L'\\'); return utf8(name ? name + 1 : path);
+}
+
 static string described(DWORD pid) { // "Discord", from the file's properties
   HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); if (!h) return "";
   wchar_t path[1024]; DWORD n = 1024; BOOL ok = QueryFullProcessImageNameW(h, 0, path, &n); CloseHandle(h); if (!ok) return "";
@@ -332,7 +355,6 @@ static std::map<DWORD, Program> g_programs;
 static const Program &program(DWORD pid) {
   auto it = g_programs.find(pid);
   if (it != g_programs.end()) return it->second;
-  if (g_programs.size() > 500) g_programs.clear();
   std::map<DWORD, std::pair<string, DWORD>> all; // name and parent of every process
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   PROCESSENTRY32W e; e.dwSize = sizeof e;
@@ -357,13 +379,15 @@ struct NewSession : IAudioSessionNotification {
   STDMETHODIMP QueryInterface(REFIID i, void **p) override { if (i == kUnknown || i == kNotify) { *p = this; return S_OK; } *p = 0; return E_NOINTERFACE; }
   STDMETHODIMP_(ULONG) AddRef() override { return 2; }
   STDMETHODIMP_(ULONG) Release() override { return 1; }
-  STDMETHODIMP OnSessionCreated(IAudioSessionControl *) override { // not turned down yet
-    { std::lock_guard<std::mutex> l(g_relays_lock); for (auto &r : g_relays) r.second->hush(120); }
+  STDMETHODIMP OnSessionCreated(IAudioSessionControl *c) override { // not turned down yet
+    Ref<IAudioSessionControl2> c2; DWORD pid = 0; if (SUCCEEDED(c->QueryInterface(kControl2, c2.out()))) c2->GetProcessId(&pid);
+    string exe = pid ? lower(fileName(pid)) : "";
+    { std::lock_guard<std::mutex> l(g_relays_lock); for (auto &r : g_relays) if (exe.empty() || exe == exeOf(r.first)) r.second->hush(120); }
     SetEvent(g_wake); return S_OK;
   }
 } g_newSession;
 
-struct Session { Ref<IAudioSessionControl> control; Ref<IChannelAudioVolume> volume; Program program; std::wstring device; bool playing; string id; };
+struct Session { Ref<IAudioSessionControl> control; Ref<IChannelAudioVolume> volume; Program program; std::wstring device; bool playing; string id; DWORD pid; };
 
 class Sessions {
   Ref<IMMDeviceEnumerator> enum_;
@@ -390,7 +414,7 @@ class Sessions {
         if (FAILED(c->QueryInterface(kChannels, s.volume.out()))) continue;
         if (FAILED(c2->GetSessionInstanceIdentifier(&id))) continue;
         s.id = utf8(id); CoTaskMemFree(id); s.control = c;
-        s.program = program(pid); s.device = it->first; s.playing = st == AudioSessionStateActive;
+        s.program = program(pid); s.pid = pid; s.device = it->first; s.playing = st == AudioSessionStateActive;
         if (!s.program.exe.empty()) out.push_back(s);
       }
       ++it;
@@ -434,9 +458,9 @@ static std::map<string, int> g_devices;
 static bool g_watch = false, g_quit = false;
 
 static void readSettings() {
-  std::map<string, Settings> next; std::map<string, int> devs; string line; char buf[1 << 16];
-  while (fgets(buf, sizeof buf, stdin)) {
-    line = buf; while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+  std::map<string, Settings> next; std::map<string, int> devs; string line;
+  while (std::getline(std::cin, line)) {
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
     if (line == "begin") next.clear(), devs.clear();
     else if (line == "end") { std::lock_guard<std::mutex> l(g_lock); g_settings = next; g_devices = devs; }
     else if (line.rfind("watch ", 0) == 0) { std::lock_guard<std::mutex> l(g_lock); g_watch = line[6] == '1'; }
@@ -468,25 +492,31 @@ int main() {
   g_wake = CreateEventW(0, 0, 0, 0);
   SetConsoleCtrlHandler(ending, TRUE);
   std::thread(readSettings).detach();
-  Sessions sessions; string said; std::map<string, ULONGLONG> failedAt, readyAt; std::set<string> touched;
+  Sessions sessions; string said; std::map<string, ULONGLONG> retryAt, readyAt; std::set<string> touched;
   for (;;) {
     std::map<string, Settings> want; std::map<string, int> devs; bool quit, watch;
     { std::lock_guard<std::mutex> l(g_lock); quit = g_quit; watch = g_watch; devs = g_devices; if (!quit) want = g_settings; }
     ULONGLONG ms = GetTickCount64(); bool soon = false;
     vector<Session> all = sessions.list();
+    std::set<DWORD> alive; for (auto &s : all) alive.insert(s.pid);
+    for (auto it = g_programs.begin(); it != g_programs.end();) if (alive.count(it->first)) ++it; else it = g_programs.erase(it); // Windows gives the numbers out again
 
     // 1. Programs that need their own EQ, and where they play.
     std::map<string, std::pair<DWORD, std::wstring>> need;
-    for (int pass = 0; pass < 2; pass++) for (auto &s : all) { // playing ones first
+    std::map<string, string> names;
+    for (int pass = 0; pass < 3; pass++) for (auto &s : all) { // where it already is, if it still plays there; then playing ones
       auto w = want.find(lower(s.program.exe)); string k = key(s.program);
-      if (w != want.end() && w->second.own && w->second.gain > 0 && (pass || s.playing) && !need.count(k)) need[k] = {s.program.root, s.device};
+      if (w != want.end() && w->second.own && w->second.gain > 0 && (pass == 2 || s.playing) && !need.count(k)) {
+        if (!pass) { std::lock_guard<std::mutex> l(g_relays_lock); auto r = g_relays.find(k); if (r == g_relays.end() || r->second->device != s.device) continue; }
+        need[k] = {s.program.root, s.device}; names[k] = s.program.name;
+      }
     }
     vector<std::unique_ptr<Relay>> ending;
     {
       std::lock_guard<std::mutex> l(g_relays_lock);
       for (auto it = g_relays.begin(); it != g_relays.end();) {
         auto n = need.find(it->first); Relay &r = *it->second;
-        if (r.failed) failedAt[it->first] = ms;
+        if (r.failed) retryAt[it->first] = ms + (r.isDeaf ? 60000 : 3000);
         if (n == need.end() || r.failed || r.pid != n->second.first || r.device != n->second.second || r.mode != (want[exeOf(it->first)].own == 2 ? 0 : modeOf(devs, n->second.second))) {
           r.open = false; readyAt.erase(it->first); ending.push_back(std::move(it->second)); it = g_relays.erase(it);
         } else ++it;
@@ -498,7 +528,7 @@ int main() {
       std::lock_guard<std::mutex> l(g_relays_lock);
       auto &r = g_relays[n.first];
       if (r) r->set(want[exeOf(n.first)]);
-      else if (ms - failedAt[n.first] > 3000 || !failedAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, want[exeOf(n.first)].own == 2 ? 0 : modeOf(devs, n.second.second), wide(program(n.second.first).name), want[exeOf(n.first)])); soon = true; }
+      else if (ms >= retryAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, want[exeOf(n.first)].own == 2 ? 0 : modeOf(devs, n.second.second), wide(names[n.first]), want[exeOf(n.first)])); soon = true; }
       if (!r) g_relays.erase(n.first);
     }
 
@@ -510,7 +540,14 @@ int main() {
       { std::lock_guard<std::mutex> l(g_relays_lock); auto i = g_relays.find(k); if (i != g_relays.end()) r = i->second.get(); }
       if (w != want.end()) {
         v = std::min(1.f, w->second.gain);
-        if (r && r->ready) { v = kCut * std::max(0.05f, v); down.insert(k); }
+        if (r && r->ready) { v = kCut; down.insert(k);
+          // It plays, but nothing of it arrives: protected sound, for example. Then it
+          // is better to hear it without an own EQ than not at all.
+          Ref<Meter> meter; float p = 0;
+          if (r->open && s.playing && ms - r->heard > 1500 && SUCCEEDED(s.control->QueryInterface(kMeter, meter.out())) && SUCCEEDED(meter->GetPeakValue(&p)) && p > 1e-7f) {
+            fprintf(stderr, "%s can't be recorded\n", k.c_str()); r->isDeaf = true; r->failed = true; soon = true;
+          }
+        }
         touched.insert(e);
       } else if (!touched.count(e)) {
         float is = volumeOf(s); if (is <= 0 || is > kCut * 1.01f) continue; // not ours; but a value this low is what a crash leaves behind
@@ -522,8 +559,6 @@ int main() {
       std::lock_guard<std::mutex> l(g_relays_lock);
       for (auto &r : g_relays) {
         if (!down.count(r.first)) { soon = true; continue; }
-        float c = kCut * std::max(0.05f, std::min(1.f, want[exeOf(r.first)].gain));
-        if (r.second->cut != c) { r.second->hush(60); r.second->cut = c; }
         if (!readyAt[r.first]) readyAt[r.first] = ms;
         if (ms - readyAt[r.first] > 60) r.second->open = true; else soon = true; // let the louder part pass by
       }
@@ -538,7 +573,7 @@ int main() {
       for (auto &a : apps) {
         std::lock_guard<std::mutex> l(g_relays_lock); auto r = g_relays.find(key(a.second.first->program)); bool on = r != g_relays.end() && r->second->open; char more[160];
         snprintf(more, sizeof more, ",\"playing\":%s,\"own\":%s,\"raw\":%s,\"hold\":%d,\"gaps\":%ld,\"blocked\":%ld,\"failed\":%s}", a.second.second ? "true" : "false", on ? "true" : "false",
-                 on && r->second->isRaw ? "true" : "false", on ? (int)(r->second->hold + .5f) : 0, on ? (long)r->second->gaps : 0, on ? (long)r->second->blocked : 0, failedAt[key(a.second.first->program)] && ms - failedAt[key(a.second.first->program)] < 6000 ? "true" : "false");
+                 on && r->second->isRaw ? "true" : "false", on ? (int)(r->second->hold + .5f) : 0, on ? (long)r->second->gaps : 0, on ? (long)r->second->blocked : 0, ms < retryAt[key(a.second.first->program)] ? "true" : "false");
         o += string(firstOne ? "" : ",") + "{\"exe\":" + quoted(a.second.first->program.exe) + ",\"name\":" + quoted(a.second.first->program.name) + more; firstOne = false;
       }
       o += "]}"; if (o != said) { said = o; puts(o.c_str()); fflush(stdout); }

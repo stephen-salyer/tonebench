@@ -56,6 +56,19 @@ for quiet in (0, 1):
     b = app("blast", "b", 400, 12); m.set(own("blast"), wait=.5); h = hear(6, .1); print("   a second, louder stream starts: peak", round(float(abs(h).max()), 3), " then", level(h[-RATE:], 400), level(h[-RATE:], 1200), m.info("blast")); check(abs(h).max() < .33 and abs(level(h[-RATE:], 1200) + 14) < 1, "no blast"); b.kill(); m.set()
 m.close()
 
+print("\n3b. Under way")
+def lowest(h, hz):  # the quietest 20 ms
+    s = h[:len(h) // 960 * 960].reshape(-1, 960); w = np.exp(-2j * np.pi * hz * np.arange(960) / RATE)
+    return round(float(20 * np.log10(max((abs((s * w).mean(1)) * 2).min(), 1e-9))), 1)
+import threading
+m = Mixer(); c = app("chat", "tone", 1000, 60); m.set(own("chat")); check(abs(lowest(hear(3), 1000) + 20) < 1, "steady to begin with")
+def later(f): t = threading.Thread(target=lambda: (time.sleep(.8), f())); t.start(); return t
+def drag():
+    for i in range(40): m.set(own("chat", g=1 - i * .0125, ch=chain((1000, 0), (3000, i / 10))), wait=.05)
+t = later(drag); h = hear(4); t.join(); check(lowest(h, 1000) > -27.5, f"dragging the volume and EQ: no dropouts (lowest {lowest(h, 1000)}, ends at {level(h[-RATE // 2:], 1000)})")
+m.set(own("chat")); n = app("game", "n", 0, 6); h = hear(4); check(abs(lowest(h, 1000) + 20) < 1, f"another program keeps opening sounds: no dropouts (lowest {lowest(h, 1000)})"); n.wait(); m.close()
+m = Mixer(TB_DEAF="1"); m.set(own("chat", ch=chain((1000, -9))), wait=5); x = level(hear(), 1000); check(abs(x + 20) < .5, f"a program that can't be recorded still plays ({x}) {m.info('chat')}"); m.close(); c.kill()
+
 print("\n4. Delay"); c = app("click", "tone", 0, 200)
 def clicks(h):
     d, i = [], 0
@@ -66,7 +79,7 @@ def clicks(h):
             i += 12000
         else: i += 1
     return np.round(d, 1)
-for margin in (48, 96, 144, 144):
+for margin in (144, 144):
     m = Mixer(TB_MARGIN=str(margin)); m.set(own("click"), wait=1.5); h = abs(hear(20, 0)); d = clicks(h)
     print(f"   margin {margin / 48:.1f} ms: delay {sorted(set(d))[:4]} ... {max(d) if len(d) else None} ms over {len(d)} clicks  {m.info('click')}"); m.close()
 c.kill()

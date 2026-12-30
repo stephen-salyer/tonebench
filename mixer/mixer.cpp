@@ -251,6 +251,7 @@ class Relay {
     // keep more only on PCs where that isn't enough.
     static const int first = getenv("TB_MARGIN") ? atoi(getenv("TB_MARGIN")) : 144;
     static const bool deaf = getenv("TB_DEAF"); // for the tests: a program that can't be recorded
+    static const bool stall = getenv("TB_STALL"); long seen = 0; // for the tests: a hiccup after 3 seconds
     UINT32 margin = first;
     std::unique_ptr<Processor> now, old;
     bool playing = false; float volume = 0; // fades in and out
@@ -268,6 +269,8 @@ class Relay {
         BYTE *b; DWORD flags; if (FAILED(hr = cap->GetBuffer(&b, &n, &flags, 0, 0))) break;
         s.assign((float *)b, (float *)b + n * 2); if (flags & AUDCLNT_BUFFERFLAGS_SILENT) s.assign(n * 2, 0.f);
         cap->ReleaseBuffer(n);
+
+        if (stall && ++seen == 300) Sleep(70);
 
         // Louder than a turned-down program can be: something of it isn't turned
         // down yet. Bringing that up would be a blast, so say nothing for a while.
@@ -301,12 +304,15 @@ class Relay {
         }
         last = ms;
         // Two devices never run at exactly the same speed. Once in a while leave out
-        // two milliseconds, blended so that it can't be heard.
+        // two milliseconds, blended so that it can't be heard. After a hiccup much
+        // more can be waiting; then leave out as much as there is in one go.
         level += pad; packets++;
-        if (packets == 200) {
-          if (level / packets > margin + 144 && n > 192) {
-            for (int i = 0; i < 192; i++) s[i] += (s[i + 192] - s[i]) * ((i / 2) / 96.f);
-            s.erase(s.begin() + 192, s.begin() + 384); n -= 96;
+        double extra = level / packets - margin;
+        if (packets == 200 || (packets >= 25 && extra > 480)) {
+          if (extra > 144 && n > 192) {
+            UINT32 skip = extra > 480 ? n - 96 : 96; // frames
+            for (UINT32 i = 0; i < 192; i++) s[i] += (s[2 * skip + i] - s[i]) * ((i / 2) / 96.f);
+            s.erase(s.begin() + 192, s.begin() + 192 + 2 * skip); n -= skip;
           }
           hold = (float)(level / packets / 48); level = 0; packets = 0;
           if (ms - lastGap > 300000 && margin > (UINT32)first) { margin -= 48; lastGap = ms; }

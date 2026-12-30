@@ -82,6 +82,9 @@ for _ in range(12):
 check(all(states) and all(abs(x + 29) < 1 for x in loud), f"someone who talks now and then keeps their EQ: {loud}"); m.close(); c.kill(); c = app("chat", "tone", 1000, 60)
 m = Mixer(TB_DEAF="1"); m.set(own("chat", ch=chain((1000, -9))), wait=6); x = level(hear(), 1000); check(abs(x + 20) < .5, f"a program that can't be recorded still plays ({x}) {m.info('chat')}"); m.close(); c.kill()
 
+# A hiccup: the mixer stands still for a moment. The delay must not stay.
+c.kill() if c.poll() is None else 0; c = app("chat", "tone", 1000, 40); m = Mixer(TB_STALL="1"); m.set(own("chat"), wait=7); x = m.info("chat"); check(x.get("hold", 99) <= 14, f"delay recovers after a hiccup: {x}"); m.close(); c.kill()
+
 print("\n4. Delay"); c = app("click", "tone", 0, 200)
 def clicks(h):
     d, i = [], 0

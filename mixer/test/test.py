@@ -1,11 +1,11 @@
-"""Measures the mixer on Windows, with VB-CABLE as the default device: its recording
+"""Checks the mixer on Windows with real sound, with VB-CABLE as the default device: its recording
 side is what a listener would hear."""
 import json, math, os, shutil, subprocess, sys, time, urllib.request, wave
 import numpy as np, sounddevice as sd, psutil
 RATE = 48000
 api = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"])
 mic = next(i for i, d in enumerate(sd.query_devices()) if d["hostapi"] == api and d["max_input_channels"] and "CABLE Output" in d["name"])
-for n in ("game", "chat", "click", "blast"): shutil.copy("perapp.exe", n + ".exe")
+for n in ("game", "chat", "click", "blast"): shutil.copy("player.exe", n + ".exe")
 bad = []
 def check(ok, what): print("   " + ("ok: " if ok else "WRONG: ") + what); ok or bad.append(what)
 def app(name, *a): p = subprocess.Popen([os.path.abspath(name + ".exe"), *map(str, a)]); time.sleep(1.5); return p
@@ -74,7 +74,10 @@ c.kill()
 print("\n5. Together with Tonebench's EQ")
 def ask(path, body):
     tok, addr = open(os.environ["APPDATA"] + r"\Tonebench\session").read().split()
-    return json.load(urllib.request.urlopen(urllib.request.Request(f"http://{addr}{path}", json.dumps(body).encode(), {"X-Token": tok}), timeout=400))
+    for left in (2, 1, 0): # Tonebench may answer and hang up before Python has sent everything
+        try: return json.load(urllib.request.urlopen(urllib.request.Request(f"http://{addr}{path}", json.dumps(body).encode(), {"X-Token": tok, "Content-Type": "application/json"}), timeout=60))
+        except ConnectionError:
+            if not left: raise
 def eq(bands):
     s = ask("/api/state", {})["state"]["sound"]
     s.update(bands=[dict(on=True, type="PK", freq=f, gain=g, q=1) for f, g in bands], autoPreamp=False, preamp=0); s["dyn"]["on"] = False
@@ -94,4 +97,28 @@ edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 b = subprocess.Popen([edge, "--user-data-dir=" + os.path.abspath("edge"), "--no-first-run", "--autoplay-policy=no-user-gesture-required", "file:///" + os.path.abspath("tone.html").replace(os.sep, "/")])
 time.sleep(12); base = level(hear(), 1000); m.set(own("msedge", ch=chain((1000, -6)))); x = level(hear(), 1000) - base; check(abs(x + 6) < .5, f"Edge with its own -6 dB: {x:.1f}  {m.info('msedge')}")
 b.kill(); m.close()
-print("\nproblems:", bad)
+
+print("\n7. Through Tonebench itself")
+def mix(*apps): r = ask("/api/mix", dict(mix=[dict(exe=e + ".exe", name=e, volume=v, preset=p) for e, v, p in apps])); time.sleep(3); return r
+def run_value(): return subprocess.run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Tonebench Mix"], capture_output=True).returncode == 0
+APP = os.environ["LOCALAPPDATA"] + r"\Programs\Tonebench"
+g, c = app("game", "tone", 200, 170), app("chat", "tone", 4000, 170); eq([]); h = hear(); b1, b2 = level(h, 200), level(h, 4000)
+apps = [a["exe"] for a in ask("/api/mix/apps", {})]; check({"game.exe", "chat.exe"} <= set(apps), f"lists the programs with sound: {apps}")
+eq([(200, -12), (4000, -12)]); mix(("chat", 50, "Flat"))
+def both(): h = hear(); return round(level(h, 200) - b1, 1), round(level(h, 4000) - b2, 1)
+def near(got, *want): return all(abs(a - b) < .6 for a, b in zip(got, want))
+x = both(); check(near(x, -12, -6), f"game through the dial, chat with Flat at half volume: {x}")
+mix(("chat", 200, "")); x = both(); check(near(x, -12, -6), f"chat at 200% through the dial: {x}")
+mix(("chat", 200, "Flat")); x = both(); check(near(x, -12, 6), f"chat at 200% with Flat: {x}")
+s = ask("/api/state", {})["state"]["sound"]; s.update(preamp=-18, bands=[]); ask("/api/sound", dict(sound=s, enabled=True, active="")); time.sleep(2)
+x = both(); check(near(x, -18, 6), f"dial 18 dB down, chat unaffected although it has to go in above full scale: {x}")
+mix(("chat", 50, "Flat")); check(run_value(), "starts with Windows while in use")
+ask("/api/sound", dict(sound=s, enabled=False, active="")); time.sleep(2); x = both(); check(near(x, 0, 0), f"switched off: {x}")
+ask("/api/sound", dict(sound=s, enabled=True, active="")); time.sleep(2)
+subprocess.run(["powershell", "-c", "Get-Process TonebenchMixer* | Stop-Process -Force"]); time.sleep(5); x = both(); check(near(x, -18, -6), f"mixer killed: Tonebench starts it again: {x}")
+subprocess.run(["taskkill", "/F", "/IM", "Tonebench.exe"], capture_output=True); time.sleep(3); x = both(); check(near(x, -18, -18), f"Tonebench killed: chat is back to normal: {x}")
+subprocess.Popen([APP + r"\Tonebench.exe", "--background"]); time.sleep(8); x = both(); check(near(x, -18, -6), f"Tonebench starts again: the mix is back: {x}")
+c.kill(); c = app("chat", "tone", 4000, 100); time.sleep(1.5); x = both(); check(near(x, -18, -6), f"chat restarts: {x}")
+subprocess.Popen([APP + r"\Tonebench.exe", "--uninstall", "--yes"]); time.sleep(35); x = both(); check(near(x, 0, 0), f"uninstalled: {x}")
+check(not run_value() and not os.path.exists(APP), "nothing left behind"); g.kill(); c.kill()
+print("\nproblems:", bad); sys.exit(len(bad))

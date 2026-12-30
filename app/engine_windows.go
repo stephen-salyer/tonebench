@@ -118,7 +118,7 @@ func playbackDevices() (out []Device) {
 			name += kind
 		}
 		fx, _ := readFx(id)
-		out = append(out, Device{ID: id, Name: name, Attached: isAttached(fx), Current: strings.EqualFold(id, now), Virtual: looksVirtual(bus, name)})
+		out = append(out, Device{ID: id, Name: name, Attached: isAttached(fx), Raw: strings.EqualFold(fx[fxMFX], apoPostMix), Current: strings.EqualFold(id, now), Virtual: looksVirtual(bus, name)})
 	}
 	return out
 }

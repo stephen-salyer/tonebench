@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,3 +118,21 @@ func uninstall(dataDir string, yes bool)               {}
 func claimInstance() bool                              { return true }
 func refreshInstallInfo()                              {}
 func requestQuit()                                     { os.Exit(0) }
+
+func setMixStart(bool) error { return nil }
+
+// startMixer pretends: it reports the programs in sounding.json.
+func startMixer() (io.WriteCloser, io.Reader, func() error, error) {
+	in, w := io.Pipe()
+	r, out := io.Pipe()
+	go func() {
+		b, _ := os.ReadFile(fakePath("sounding.json"))
+		_, _ = out.Write(append(b, '\n'))
+	}()
+	go func() {
+		f, _ := os.Create(fakePath("mixer.txt"))
+		_, _ = io.Copy(f, in)
+		_ = out.Close()
+	}()
+	return w, r, func() error { return nil }, nil
+}

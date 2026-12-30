@@ -108,6 +108,8 @@ type State struct {
 	SkipDevices []string `json:"skipDevices"` // devices the user said "not now" to, or turned off
 	OnDevices   []string `json:"onDevices"`   // devices Tonebench has been on for
 	Recheck     *Recheck `json:"recheck"`     // a device where it may need a restart
+	Mix         []MixApp `json:"mix"`         // programs with their own volume or preset
+	MixUsed     bool     `json:"mixUsed"`     // the mixer has been in use, and may have volumes to give back
 	Schema      int      `json:"schema"`
 }
 
@@ -136,8 +138,9 @@ type App struct {
 	apo       APOInfo
 	device    Device   // the one playing now
 	devices   []Device // all that are on
-	install   bool     // running from a download, not installed yet
-	busy      bool     // setup is running
+	mix       *Mixer
+	install   bool // running from a download, not installed yet
+	busy      bool // setup is running
 	lastPing  time.Time
 	window    string // id of the one page allowed to be open; the newest wins
 	lastError string // last action that failed
@@ -237,6 +240,15 @@ func autoPreamp(s Sound) float64 {
 
 // RBJ biquad magnitude in dB, mirrors the UI so the preamp matches the curve.
 func bandResponse(b Band, f, fs float64) float64 {
+	b0, b1, b2, a0, a1, a2 := bandCoefs(b, fs)
+	w := 2 * math.Pi * f / fs
+	c1, s1, c2, s2 := math.Cos(w), math.Sin(w), math.Cos(2*w), math.Sin(2*w)
+	nr, ni := b0+b1*c1+b2*c2, -(b1*s1 + b2*s2)
+	dr, di := a0+a1*c1+a2*c2, -(a1*s1 + a2*s2)
+	return 10 * math.Log10((nr*nr+ni*ni)/(dr*dr+di*di))
+}
+
+func bandCoefs(b Band, fs float64) (b0, b1, b2, a0, a1, a2 float64) {
 	w0 := 2 * math.Pi * b.Freq / fs
 	cw, sw := math.Cos(w0), math.Sin(w0)
 	q := b.Q
@@ -245,7 +257,6 @@ func bandResponse(b Band, f, fs float64) float64 {
 	}
 	alpha := sw / (2 * q)
 	A := math.Pow(10, b.Gain/40)
-	var b0, b1, b2, a0, a1, a2 float64
 	switch b.Type {
 	case "LSC":
 		sq := 2 * math.Sqrt(A) * alpha
@@ -273,11 +284,7 @@ func bandResponse(b Band, f, fs float64) float64 {
 		b0, b1, b2 = 1+alpha*A, -2*cw, 1-alpha*A
 		a0, a1, a2 = 1+alpha/A, -2*cw, 1-alpha/A
 	}
-	w := 2 * math.Pi * f / fs
-	c1, s1, c2, s2 := math.Cos(w), math.Sin(w), math.Cos(2*w), math.Sin(2*w)
-	nr, ni := b0+b1*c1+b2*c2, -(b1*s1 + b2*s2)
-	dr, di := a0+a1*c1+a2*c2, -(a1*s1 + a2*s2)
-	return 10 * math.Log10((nr*nr+ni*ni)/(dr*dr+di*di))
+	return
 }
 
 func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
@@ -313,16 +320,17 @@ func installedPlugin(apo APOInfo) string {
 	return ""
 }
 
-func dynChunk(d Dynamics) string {
+func dynChunk(d Dynamics) string { return base64.StdEncoding.EncodeToString([]byte(dynText(d))) }
+
+func dynText(d Dynamics) string {
 	b2i := func(b bool) int {
 		if b {
 			return 1
 		}
 		return 0
 	}
-	txt := fmt.Sprintf("TBD1 on=1 thr=%.2f ratio=%.2f att=%.2f rel=%.2f knee=%.2f makeup=%.2f ceil=%.2f lim=%d",
+	return fmt.Sprintf("TBD1 on=1 thr=%.2f ratio=%.2f att=%.2f rel=%.2f knee=%.2f makeup=%.2f ceil=%.2f lim=%d",
 		d.Thr, d.Ratio, d.Att, d.Rel, d.Knee, d.Makeup, d.Ceil, b2i(d.Limiter))
-	return base64.StdEncoding.EncodeToString([]byte(txt))
 }
 
 func f(v float64) string {
@@ -421,6 +429,7 @@ func (a *App) load() {
 }
 
 func (a *App) saveLocked() {
+	a.mixLocked()
 	a.saveError = ""
 	_ = os.MkdirAll(a.dataDir, 0755)
 	for path, v := range map[string]any{a.statePath(): a.state, a.presetsPath(): a.user} {
@@ -495,6 +504,7 @@ func (a *App) setDevicesLocked(devs []Device) {
 	if learned && !a.install {
 		a.saveLocked()
 	}
+	a.mixLocked()
 }
 
 func (a *App) askLocked() *Ask {
@@ -715,6 +725,12 @@ func (a *App) autoSwitchTick(fg FgApp) {
 		return // our own window, or nothing useful in front
 	}
 	key := strings.ToLower(fg.Exe)
+	a.mu.Lock()
+	own := fg.Exe != "" && a.state.Enabled && ownPreset(a.state.Mix, fg.Exe)
+	a.mu.Unlock()
+	if own {
+		return // it has a preset of its own, so the main one stays for the rest
+	}
 	if fg.Exe == "" {
 		key = "title:" + fg.Title
 	}
@@ -930,7 +946,7 @@ func (a *App) routes(token string) http.Handler {
 			"config":     buildConfig(a.state, a.apo),
 			"needsSetup": a.needsSetupLocked(), "install": a.install, "unsupported": unsupportedPC(),
 			"device": a.device, "devices": a.devices, "ask": ask,
-			"autoReason": a.autoReason, "autostart": autostartEnabled(),
+			"autoReason": a.autoReason, "autostart": autostartEnabled(), "mixLimits": mixLimits(a.state, a.devices),
 		})
 	}
 	api("/api/state", func(w http.ResponseWriter, r *http.Request) { snapshot(w) })
@@ -1251,6 +1267,36 @@ func (a *App) routes(token string) http.Handler {
 		}
 		snapshot(w)
 	})
+	api("/api/mix", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Mix []MixApp }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		a.mu.Lock()
+		a.state.Mix = cleanMix(body.Mix)
+		a.lastFgKey = ""
+		a.version++
+		a.saveLocked()
+		on := len(a.state.Mix) > 0
+		a.mu.Unlock()
+		// Windows remembers volumes. After a power cut Tonebench has to be there to
+		// put them right, or a program would stay silent.
+		if err := setMixStart(on); err != nil {
+			log.Println("start for the mix:", err)
+		}
+		snapshot(w)
+	})
+	api("/api/mix/apps", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		install := a.install
+		a.mu.Unlock()
+		if install {
+			http.Error(w, "Tonebench isn't set up yet.", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(a.mix.watch())
+	})
 	api("/api/rules", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Rules []Rule }
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1388,7 +1434,8 @@ func main() {
 		log.Println("session:", err)
 	}
 
-	a := &App{dataDir: dataDir, lastPing: time.Now(), install: installing}
+	a := &App{dataDir: dataDir, lastPing: time.Now(), install: installing, mix: newMixer()}
+	go a.mix.run()
 	a.load()
 	a.refreshAPO()
 	devs := playbackDevices()
@@ -1419,6 +1466,7 @@ func main() {
 	// Tray icon + hotkeys; returns when the user picks Quit.
 	runTray(a)
 	closeUI()
+	a.mix.close()
 	log.Println("quit")
 	// Closed without installing: leave nothing behind, except the note that
 	// Equalizer APO is ours if setup got that far.

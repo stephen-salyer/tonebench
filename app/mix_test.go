@@ -1,0 +1,100 @@
+package main
+
+import (
+	"math"
+	"math/cmplx"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// response of a chain as the mixer will run it, in dB.
+func chainResponse(t *testing.T, s string, hz float64) float64 {
+	t.Helper()
+	var n []float64
+	for _, f := range strings.Fields(s) {
+		v, err := strconv.ParseFloat(f, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			t.Fatalf("bad number %q", f)
+		}
+		n = append(n, v)
+	}
+	if len(n) < 2 || (len(n)-2)%5 != 0 {
+		t.Fatalf("bad chain %q", s)
+	}
+	z := cmplx.Exp(complex(0, -2*math.Pi*hz/48000))
+	h := complex(n[0], 0)
+	for c := n[2:]; len(c) > 0; c = c[5:] {
+		h *= (complex(c[0], 0) + complex(c[1], 0)*z + complex(c[2], 0)*z*z) / (1 + complex(c[3], 0)*z + complex(c[4], 0)*z*z)
+	}
+	return 20 * math.Log10(cmplx.Abs(h))
+}
+
+func TestUndoIsExact(t *testing.T) {
+	for _, p := range builtinPresets() {
+		s := p.Sound
+		s.Balance = 0.4
+		keep := s.Bands[:0:0]
+		for _, b := range s.Bands {
+			if b.Type != "HPQ" && b.Type != "LPQ" {
+				keep = append(keep, b)
+			}
+		}
+		on, off := chain(soundPreamp(s), s.Balance, keep, false), chain(soundPreamp(s), s.Balance, s.Bands, true)
+		for _, hz := range []float64{30, 100, 1000, 4000, 15000} {
+			if d := chainResponse(t, on, hz) + chainResponse(t, off, hz); math.Abs(d) > 1e-6 {
+				t.Errorf("%s at %v Hz: %v dB left", p.Name, hz, d)
+			}
+		}
+	}
+}
+
+func TestMixText(t *testing.T) {
+	a := &App{}
+	st := State{Enabled: true, Sound: builtinPresets()[1].Sound, Mix: cleanMix([]MixApp{
+		{Exe: "Discord.exe", Volume: 150, Preset: "Voice"},
+		{Exe: "spotify.exe", Volume: 40},
+		{Exe: "vlc.exe", Volume: 170},
+		{Exe: "gone.exe", Volume: 100, Preset: "Deleted preset"},
+		{Exe: "same.exe", Volume: 100},
+		{Exe: "DISCORD.exe", Volume: 10},
+		{Exe: "bad\tname.exe", Volume: 10},
+	})}
+	lines := strings.Split(strings.TrimSpace(mixText(st, a.findPreset, []Device{{ID: "{a}", Attached: true, Raw: true}})), "\n")
+	want := []string{"begin", "dev\t{a}\t2", "app\tDiscord.exe\t1.5\t1\t", "app\tspotify.exe\t0.4\t0\t1 1\t1 1\t-", "app\tvlc.exe\t1.7\t2\t1 1\t1 1\t-", "app\tgone.exe\t1\t0\t1 1\t1 1\t-", "end"}
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	for i := range want {
+		if !strings.HasPrefix(lines[i], want[i]) {
+			t.Errorf("line %d: got %.80q, want %q", i, lines[i], want[i])
+		}
+	}
+	if !strings.Contains(lines[2], "TBD1 on=1") {
+		t.Error("Voice should bring its compressor")
+	}
+	st.Enabled = false
+	if got := mixText(st, a.findPreset, nil); got != "begin\nend\n" {
+		t.Errorf("off: %q", got)
+	}
+}
+
+func TestDeviceModes(t *testing.T) {
+	m := deviceModes([]Device{{ID: "sonar", Virtual: true}, {ID: "usb", Attached: true}, {ID: "hdmi"}, {ID: "bt", Attached: true, Raw: true}})
+	if m["sonar"] != 1 || m["usb"] != 1 || m["hdmi"] != 0 || m["bt"] != 2 {
+		t.Fatal(m)
+	}
+}
+
+func TestSwitchingLeavesMixedAppsAlone(t *testing.T) {
+	a := &App{dataDir: t.TempDir(), state: State{Enabled: true, AutoSwitch: true, Rules: defaultRules(), Active: "Overwatch", Mix: []MixApp{{Exe: "Discord.exe", Volume: 100, Preset: "Discord"}}}}
+	a.autoSwitchTick(FgApp{Exe: "Discord.exe"})
+	if a.state.Active != "Overwatch" {
+		t.Fatalf("Discord in front changed the game's preset to %s", a.state.Active)
+	}
+	a.state.Mix = nil
+	a.autoSwitchTick(FgApp{Exe: "Discord.exe"})
+	if a.state.Active != "Discord" {
+		t.Fatal("without its own preset, switching should work as before")
+	}
+}

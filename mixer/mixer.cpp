@@ -50,6 +50,7 @@ static const GUID kRender = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC
 static const GUID kCapture = {0xC8ADBD64, 0xE71E, 0x48a0, {0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}};
 static const GUID kManager2 = {0x77AA99A0, 0x1BD6, 0x484F, {0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F}};
 static const GUID kControl2 = {0xbfb7ff88, 0x7239, 0x4fc9, {0x8f, 0xa2, 0x07, 0xc9, 0x50, 0xbe, 0x9c, 0x6d}};
+static const GUID kControl = {0xF4B1A599, 0x7266, 0x4319, {0xA8, 0xCA, 0xE7, 0x0A, 0xCB, 0x11, 0xE8, 0xCD}};
 static const GUID kChannels = {0x1C158861, 0xB533, 0x4B30, {0xB1, 0xCF, 0xE8, 0x53, 0xE5, 0x1C, 0x59, 0xB8}};
 static const GUID kNotify = {0x641DD20B, 0x4D41, 0x49CC, {0xAB, 0xA3, 0x17, 0x4B, 0x94, 0x77, 0xBB, 0x08}};
 static const GUID kHandler = {0x41D949AB, 0x9862, 0x444A, {0x80, 0xF6, 0xC2, 0x61, 0x33, 0x4D, 0xA5, 0xEB}};
@@ -96,7 +97,7 @@ struct Chain {
 struct Settings {
   string exe;
   float gain = 1;
-  bool own = false;
+  int own = 0; // 1: own EQ, 2: only louder
   string chain, undo, dyn;
   bool operator==(const Settings &o) const { return exe == o.exe && gain == o.gain && own == o.own && chain == o.chain && undo == o.undo && dyn == o.dyn; }
 };
@@ -104,8 +105,8 @@ struct Settings {
 class Processor {
   struct Filter { std::array<double, 5> c; double z[2][2] = {}; };
   vector<Filter> f_;
-  float gain_[2] = {1, 1};
-  TbDynamics dyn_;
+  float gain_[2] = {1, 1}, loud_ = 1;
+  TbDynamics dyn_, guard_; // guard: a limiter, for programs made louder
   size_t before_ = 0; // filters in front of the compressor
  public:
   Processor(const Settings &s, bool undo) {
@@ -114,7 +115,8 @@ class Processor {
     before_ = f_.size();
     for (auto &x : u.filters) f_.push_back({x});
     pre_[0] = c.left; pre_[1] = c.right;
-    gain_[0] = s.gain * u.left; gain_[1] = s.gain * u.right;
+    gain_[0] = u.left; gain_[1] = u.right; loud_ = s.gain;
+    tb_init(&guard_, kRate); guard_.s.threshold = 0; guard_.s.ratio = 1; guard_.s.makeup_db = 0; guard_.s.ceiling_db = 0; tb_update(&guard_);
     tb_init(&dyn_, kRate);
     dyn_.s.enabled = 0;
     if (s.dyn.size() > 4) { dyn_.s.enabled = 1; tb_settings_from_text(&dyn_.s, s.dyn.c_str(), -1); }
@@ -128,6 +130,8 @@ class Processor {
       r[i] = (float)filter(0, before_, 1, b[2 * i + 1] * (double)boost * pre_[1]);
     }
     tb_process(&dyn_, l.data(), r.data(), l.data(), r.data(), (int)frames);
+    for (size_t i = 0; i < frames; i++) l[i] *= loud_, r[i] *= loud_;
+    tb_process(&guard_, l.data(), r.data(), l.data(), r.data(), (int)frames);
     for (size_t i = 0; i < frames; i++) {
       b[2 * i] = (float)filter(before_, f_.size(), 0, l[i]) * gain_[0];
       b[2 * i + 1] = (float)filter(before_, f_.size(), 1, r[i]) * gain_[1];
@@ -167,8 +171,8 @@ class Relay {
   std::atomic<float> cut{kCut}, hold{0};
   std::atomic<long> gaps{0}, blocked{0};
   std::atomic<bool> isRaw{false};
-  const int mode;
-  Relay(DWORD p, std::wstring d, int m, const Settings &s) : pid(p), device(d), mode(m), next_(s), changed_(true), t_([this] { main(); }) {}
+  const int mode; const std::wstring title;
+  Relay(DWORD p, std::wstring d, int m, std::wstring name, const Settings &s) : pid(p), device(d), mode(m), title(name), next_(s), changed_(true), t_([this] { main(); }) {}
   ~Relay() { stop = true; t_.join(); }
   void set(const Settings &s) { std::lock_guard<std::mutex> l(m_); if (!(s == next_)) { next_ = s; changed_ = true; } }
   void hush(int ms) { quietUntil = GetTickCount64() + ms; }
@@ -212,6 +216,8 @@ class Relay {
     }
     WAVEFORMATEX f = format();
     TRY(c->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 600000, 0, &f, 0));
+    Ref<IAudioSessionControl> name; // for the Volume Mixer in Windows
+    if (SUCCEEDED(c->GetService(kControl, name.out()))) name->SetDisplayName((title + L" (Tonebench)").c_str(), 0);
     return c->GetService(kRender, r.out());
   }
 
@@ -262,7 +268,7 @@ class Relay {
           for (UINT32 i = 0; i < n; i++) {
             if (old) for (int k = 0; k < 2; k++) s[2 * i + k] += (t[2 * i + k] - s[2 * i + k]) * (1 - (float)i / n);
             volume = want ? std::min(1.f, volume + 1.f / 960) : std::max(0.f, volume - 1.f / 240);
-            for (int k = 0; k < 2; k++) s[2 * i + k] = std::max(-1.f, std::min(1.f, s[2 * i + k] * volume));
+            for (int k = 0; k < 2; k++) s[2 * i + k] = std::max(-8.f, std::min(8.f, s[2 * i + k] * volume)); // above 1 only what Equalizer APO takes away again
           }
         }
         old.reset();
@@ -303,6 +309,7 @@ static string utf8(const wchar_t *w) {
   int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, 0, 0, 0, 0); if (n < 2) return "";
   string s(n - 1, 0); WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, 0, 0); return s;
 }
+static std::wstring wide(const string &s) { int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, 0, 0); std::wstring w(n, 0); MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n); w.resize(n ? n - 1 : 0); return w; }
 static string lower(string s) { for (char &c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
 static string quoted(const string &s) {
   string o = "\""; for (unsigned char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c >= 32) o += (char)c; } return o + '"';
@@ -438,7 +445,7 @@ static void readSettings() {
       vector<string> p; std::istringstream in(line); string x; while (std::getline(in, x, '\t')) p.push_back(x);
       if (p.size() < 7) continue;
       Settings s; s.exe = lower(p[1]); s.gain = std::max(0.f, std::min(4.f, (float)atof(p[2].c_str())));
-      s.own = p[3] == "1"; s.chain = p[4]; s.undo = p[5]; s.dyn = p[6]; next[s.exe] = s;
+      s.own = atoi(p[3].c_str()); s.chain = p[4]; s.undo = p[5]; s.dyn = p[6]; next[s.exe] = s;
     }
     SetEvent(g_wake);
   }
@@ -480,7 +487,7 @@ int main() {
       for (auto it = g_relays.begin(); it != g_relays.end();) {
         auto n = need.find(it->first); Relay &r = *it->second;
         if (r.failed) failedAt[it->first] = ms;
-        if (n == need.end() || r.failed || r.pid != n->second.first || r.device != n->second.second || r.mode != modeOf(devs, n->second.second)) {
+        if (n == need.end() || r.failed || r.pid != n->second.first || r.device != n->second.second || r.mode != (want[exeOf(it->first)].own == 2 ? 0 : modeOf(devs, n->second.second))) {
           r.open = false; readyAt.erase(it->first); ending.push_back(std::move(it->second)); it = g_relays.erase(it);
         } else ++it;
       }
@@ -491,7 +498,7 @@ int main() {
       std::lock_guard<std::mutex> l(g_relays_lock);
       auto &r = g_relays[n.first];
       if (r) r->set(want[exeOf(n.first)]);
-      else if (ms - failedAt[n.first] > 3000 || !failedAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, modeOf(devs, n.second.second), want[exeOf(n.first)])); soon = true; }
+      else if (ms - failedAt[n.first] > 3000 || !failedAt[n.first]) { r.reset(new Relay(n.second.first, n.second.second, want[exeOf(n.first)].own == 2 ? 0 : modeOf(devs, n.second.second), wide(program(n.second.first).name), want[exeOf(n.first)])); soon = true; }
       if (!r) g_relays.erase(n.first);
     }
 

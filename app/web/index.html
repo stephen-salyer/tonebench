@@ -134,6 +134,17 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
 .note{font-size:13.5px;margin:8px 0 0}
 .dlg .note{margin:14px 0 0}
 #devList{margin:4px 0}
+#mixList{margin:6px 0 2px}
+.mixrow{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:2px 18px;align-items:center;border-top:1px solid var(--line);padding:13px 0 11px}
+.mixrow .who{min-width:0}
+.mixrow b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mixrow small{color:var(--muted);font-size:13px}
+.mixrow small.bad{color:var(--warn)}
+.mixrow .vol{grid-column:1/-1;display:grid;grid-template-columns:1fr 54px;gap:14px;align-items:center}
+.mixrow .vol .track{position:relative}
+.mixrow .vol .track::after{content:"";position:absolute;left:50%;top:1px;width:2px;height:5px;margin-left:-1px;border-radius:1px;background:var(--edge);pointer-events:none}
+.mixrow input[type=range]{display:block}
+.mixrow output{text-align:right}
 #devList .switchrow{border-top:1px solid var(--line)}
 #devList .link{font-size:14px;white-space:nowrap}
 #devList.busy{opacity:.55}
@@ -234,6 +245,7 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <button class="link" id="importBtn">Import</button>
   <button class="link" id="shareBtn">Share</button>
   <input type="file" id="importFile" accept=".json,.txt,.peace" hidden>
+  <button class="link" id="mixBtn">Mix</button>
   <button class="link" id="appsBtn">Apps</button>
   <button class="link" id="hotkeysBtn">Hotkeys</button>
   <button class="link" id="devicesBtn">Devices</button>
@@ -283,6 +295,16 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <div class="actions"><button class="btn" type="button" id="saveCancel">Cancel</button><button class="btn main" type="submit">Save preset</button></div>
 </form></dialog>
 
+<dialog id="mixDlg"><div class="dlg">
+  <h3>Mix</h3>
+  <p>Give an app its own volume and EQ. Everything else keeps the preset on the dial<span id="mixMain"></span>.</p>
+  <div id="mixList"></div>
+  <p class="note" id="mixOff" hidden>Sound processing is off, so the mix is off too.</p>
+  <p class="note" id="mixLimit" hidden>The main preset uses a compressor or a cut. On these headphones that part also reaches apps with their own EQ.</p>
+  <p class="note">An app with its own EQ, or above 100%, plays about a twentieth of a second later. That's fine for voice chat and music. For the game itself, use the dial or Apps, which add no delay. While you share such an app's sound in Discord or OBS, others may hear it very quietly.</p>
+  <div class="actions"><button class="btn main" id="mixDone">Done</button></div>
+</div></dialog>
+
 <dialog id="appsDlg"><div class="dlg">
   <h3>Presets by app</h3>
   <p>Tonebench switches preset when one of these programs is the window in front.</p>
@@ -292,7 +314,7 @@ dialog::backdrop{background:rgba(0,0,0,.66)}
   <div class="pick" id="pick"></div>
   <div class="switchrow"><div><b>When no rule matches</b><small>For example, when you're in your browser or on the desktop.</small></div>
     <select id="fallback"></select></div>
-  <p class="note">Windows mixes all sound into one stream before it reaches your headphones, so one preset applies at a time. While a game is in front, Discord voices use the game's preset.</p>
+  <p class="note">Windows mixes all sound into one stream before it reaches your headphones, so the preset changes for everything at once. To give Discord or Spotify its own EQ while you play, use Mix.</p>
   <div class="actions"><button class="btn main" id="appsDone">Done</button></div>
 </div></dialog>
 
@@ -746,6 +768,53 @@ $("hotkeysBtn").onclick=()=>{
   $("hkDlg").showModal();
 };
 $("hkDone").onclick=()=>$("hkDlg").close();
+
+// ---------- mix ----------
+let mix=[], sounding=[], mixTimer=null, mixPoll=null;
+const mixOf=exe=>mix.find(m=>m.exe.toLowerCase()===exe.toLowerCase());
+function mixRows(){ // apps in the mix first, then others that have sound
+  const rows=mix.map(m=>({exe:m.exe,name:m.name}));
+  for(const a of sounding) if(!rows.some(r=>r.exe.toLowerCase()===a.exe.toLowerCase())) rows.push({exe:a.exe,name:a.name});
+  return rows;
+}
+function mixState(exe){
+  const a=sounding.find(a=>a.exe.toLowerCase()===exe.toLowerCase()), m=mixOf(exe);
+  if(a?.failed) return ["Windows didn't allow its own EQ, trying again","bad"];
+  if(!a) return ["Not running",""];
+  return [(a.playing?"Playing":"Quiet right now")+(a.own&&m?.preset?", own EQ on":""),""];
+}
+function renderMix(full){
+  $("mixMain").textContent=active?`, ${active}`:""; $("mixOff").hidden=enabled; $("mixLimit").hidden=!S.mixLimits;
+  const box=$("mixList"), rows=mixRows(), sig=rows.map(r=>r.exe).join("|");
+  if(!rows.length){ box.dataset.sig=""; box.innerHTML=`<p class="note" style="margin:0 0 6px">No app has sound open. Play something in Discord, Spotify or your browser and it shows up here.</p>`; return; }
+  if(full||box.dataset.sig!==sig){
+    box.dataset.sig=sig; box.innerHTML="";
+    for(const r of rows){
+      const m=mixOf(r.exe)||{volume:100,preset:""}, el=document.createElement("div"); el.className="mixrow"; el.dataset.exe=r.exe;
+      el.innerHTML=`<div class="who"><b title="${esc(r.exe)}">${esc(r.name)}</b><small></small></div><select aria-label="EQ for ${esc(r.name)}"><option value="">Same as the dial</option>${presetOptions(m.preset)}</select>
+        <div class="vol"><div class="track"><input type="range" min="0" max="200" step="5" value="${m.volume}" aria-label="Volume of ${esc(r.name)}"></div><output>${m.volume}%</output></div>`;
+      const sl=el.querySelector("input"), se=el.querySelector("select"); se.value=m.preset;
+      const change=()=>{
+        let v=+sl.value; if(Math.abs(v-100)<=5) sl.value=v=100; el.querySelector("output").textContent=v+"%";
+        const old=mixOf(r.exe), now={exe:r.exe,name:r.name,volume:v,preset:se.value};
+        if(old) Object.assign(old,now); else mix.push(now);
+        clearTimeout(mixTimer); mixTimer=setTimeout(sendMix,120);
+      };
+      sl.oninput=change; se.onchange=change; sl.ondblclick=()=>{ sl.value=100; change(); };
+      box.append(el);
+    }
+  }
+  for(const el of box.children){ const [t,c]=mixState(el.dataset.exe), s=el.querySelector("small"); s.textContent=t; s.className=c; }
+}
+async function sendMix(){ mixTimer=null; try{ const snap=await api("/api/mix",{mix}); S=snap; version=snap.version; renderMix(); renderStatus(); }catch(e){ lost(); } }
+async function pollMix(){
+  clearTimeout(mixPoll); if(!$("mixDlg").open) return;
+  try{ sounding=await api("/api/mix/apps")||[]; renderMix(); }catch(e){}
+  if($("mixDlg").open) mixPoll=setTimeout(pollMix,1000);
+}
+$("mixBtn").onclick=async()=>{ await flush(); S=await api("/api/state"); version=S.version; mix=structuredClone(S.state.mix||[]); renderMix(true); $("mixDlg").showModal(); pollMix(); };
+$("mixDone").onclick=()=>$("mixDlg").close();
+$("mixDlg").addEventListener("close",()=>{ clearTimeout(mixPoll); if(mixTimer){ clearTimeout(mixTimer); sendMix(); } });
 
 // ---------- apps ----------
 let rules=[];

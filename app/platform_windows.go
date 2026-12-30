@@ -3,9 +3,14 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -172,6 +177,54 @@ func setAutostart(on bool) error {
 		return nil
 	}
 	return regSet(runKey, appName, autostartCommand())
+}
+
+// setMixStart keeps Tonebench starting with Windows while the mix is in use, apart
+// from the user's own choice for that.
+func setMixStart(on bool) error {
+	const name = appName + " Mix"
+	if on {
+		return regSet(runKey, name, autostartCommand())
+	}
+	r, _, _ := procRegDeleteKeyValueW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(runKey))), uintptr(unsafe.Pointer(u16(name))))
+	if r != 0 && r != 2 {
+		return fmt.Errorf("registry error %d", r)
+	}
+	return nil
+}
+
+//go:embed assets/TonebenchMixer.exe
+var mixerExe []byte
+
+// startMixer runs the mixer from a file next to Tonebench, one name for each build
+// so that an update never has to replace one that is running.
+func startMixer() (io.WriteCloser, io.Reader, func() error, error) {
+	h := sha256.Sum256(mixerExe)
+	name := "TonebenchMixer-" + hex.EncodeToString(h[:4]) + ".exe"
+	path := filepath.Join(installDir(), name)
+	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, mixerExe) {
+		if err := os.WriteFile(path, mixerExe, 0755); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if old, err := filepath.Glob(filepath.Join(installDir(), "TonebenchMixer-*.exe")); err == nil {
+		for _, p := range old {
+			if !strings.EqualFold(filepath.Base(p), name) {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	cmd := hidden(exec.Command(path))
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cmd.Stderr = log.Writer()
+	return in, out, cmd.Wait, cmd.Start()
 }
 
 // ---------- Equalizer APO ----------
@@ -1013,6 +1066,7 @@ func uninstall(dataDir string, yes bool) {
 		}
 	}
 	_ = setAutostart(false)
+	_ = setMixStart(false)
 	_ = os.Remove(filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs\Tonebench.lnk`))
 	procRegDeleteTreeW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(uninstallKey))))
 	if keepPresets {
